@@ -1,185 +1,145 @@
 OpenFHE Lattice Estimator
-=====================================
+=========================
 
-A parameter generation tool for DM/FHEW, CGGI/TFHE, and LMKCDEY. The tool takes as user input the desired design (e.g., bootstrapping method, failure probability, security level, etc.) and outputs several sets of optimized parameters (e.g., lattice parameter, ciphertext modulus, digit size), along with the runtime of bootstrapping for each set of parameters. The tool is based on [Lattice Estimator](https://github.com/malb/lattice-estimator), wich provides functions for estimating the concrete security of Learning with Errors (LWE) instances.
+A parameter generation tool for DM/FHEW, CGGI/TFHE and LMKCDEY. Give it a
+design (bootstrapping method, failure probability, security level) and it
+returns optimized parameter sets (lattice dimension, ciphertext modulus, digit
+sizes) with the bootstrapping runtime of each, predicted from calibrated cells
+and then measured for the sets that matter. Security is priced with
+the [Lattice Estimator](https://github.com/malb/lattice-estimator), by default
+under the MATZOV cost model of the 2024 HomomorphicEncryption.org guidelines;
+noise, failure probability and gate cost are measured against a real OpenFHE
+build.
 
-## Pre-requisites: 
+## Quick start
 
-1. Install python with `sudo apt install python3` (tested with 3.8.10).
-2. Install sage with `sudo apt install sagemath` (tested with SageMath version 9.0).
-3. Install `numpy` and `scipy` using `pip3 install`.
-4. Clone the lattice-estimator repository (`git clone https://github.com/malb/lattice-estimator.git`).
-5. Add path for the cloned lattice-estimator directory to your PYTHONPATH environment variable.
-6. Clone the [openfhe-development](https://github.com/openfheorg/openfhe-development) repository and checkout the `main` branch.
-7. Follow the `Installation` instructions of the openfhe-development README to build and install the library.
+Everything is in the image: SageMath, numpy and scipy, the lattice-estimator,
+and an OpenFHE built with `WITH_NOISE_DEBUG=ON`. Nothing needs installing on
+the host but Docker.
 
-   **NOTE: The `WITH_NOISE_DEBUG` flag must be set to `ON` while running cmake (e.g., `cmake -DWITH_NOISE_DEBUG=ON ..`) for propper integration with openfhe-lattice-estimator scripts.**
-
-## Installation
-
-1. Clone the [openfhe-lattice-estimator](https://github.com/openfheorg/openfhe-lattice-estimator) repository.
-2. Change to the openfhe-lattice-estimator directory and run
-   ```
-   mkdir build
-   cd build
-   cmake ..
-   make
-   ```
-3. Optionally, if single core runtimes for KeyGen or EvalBinGate are needed while generating optimal parameters, set OMP_NUM_THREADS to 1 (e.g., `export OMP_NUM_THREADS=1`)
-
-## Instructions for binfhe_params.py
-
-From the openfhe-lattice-estimator directory, execute `sage -python scripts/paramsestimator/binfhe_params.py` and answer the `Parameter Selector` prompts (press ENTER to select the default values).
-
-Below is an example run for a set of input parameters and the corresponding output parameters from the script:
-
-> sample input:
 ```
-Parameter selector for FHEW like schemes
-Enter Bootstrapping technique (1 = AP, 2 = GINX, 3 = LMKCDEY) [default = 2]: 3
-Enter Secret distribution (0 = error, 1 = ternary) [default = 1]: 0
-Enter Security level (STD128, STD128Q, STD192, STD192Q, STD256, STD256Q) [default = STD128]: STD128Q
-Enter expected decryption failure rate (for example, enter -32 for 2^-32 failure rate) [default = -40]:
-Enter expected number of inputs to the boolean gate (2, 3, or 4) [default = 2]:
-Enter expected number of samples to estimate noise [default = 200]:
-Enter key switching digit size (2, 3, or 4) [default = 3]:
-Enter lower bound for digit decomposition digits [default = 2]:
-Enter upper bound for digit decomposition digits [default = 4]:
-Enter number of threads that can be used to run the lattice-estimator (only used for the estimator) [default = 1]: 8
-input parameters
-bootstrapping_tech:  3
-dist_type:  error
-sec_level:  STD128Q
-expected decryption failure rate:  -40
-num_of_inputs:  2
-num_of_samples:  200
-d_ks:  3
-d_g lower bound:  2
-d_g upper bound:  4
-num_of_threads:  8
-command args:  -t 3 -d 0 -p STD128Q -f -40 -I 2 -i 200 -k 3 -l 2 -u 4 -n 8
+MAKE_JOBS=8 docker compose build          # ~2 min of compile, plus a 3 GB pull the first time
+docker compose run --rm estimator \
+    sage -python scripts/paramsestimator/dse.py doctor
 ```
 
-> sample output:
+`MAKE_JOBS` defaults to 4, and the binding limit is memory, not cores: budget
+about 2 GB per job. Run every script with `sage -python`, never `python3`.
+
+Then pick a flow:
+
 ```
-d_g loop:  2
-...
-final parameters
-dist_type:  error
-bootstrapping_tech:  3
-sec_level:  STD128Q
-expected decryption failure rate:  -40
-actual decryption failure rate:  -71.8430175713007
-num_of_inputs:  2
-num_of_samples:  200
-lattice dimension n:  524
-ringsize N:  2048
-lattice modulus n:  2048
-size of ring modulus Q:  52.0
-optimal key switching modulus  Qks:  32768.0
-gadget digit base B_g:  67108864
-key switching digit base B_ks:  32
-key switching digit size B_ks:  3
-BootstrapKeyGenTime: 3764
-BootstrappingKeySize: 34790399
-KeySwitchingKeySize: 829980709
-CiphertextSize: 4237
-EvalBinGateTime: 143
-command args:  -n 524 -N 2048 -q 2048 -Q 52 -k 32768 -g 67108864 -r 32 -b 32 -s 3.19 -t 3 -d 0 -I 2 -i 1000
-table entry:  { 52, 4096, 524, 2048, 32768, 3.19, 32, 67108864, 32, 10, GAUSSIAN }
+# guided: answer a few questions, then it runs the whole search-based flow for one set
+docker compose run --rm estimator \
+    sage -python scripts/paramsestimator/dse_wizard.py
 
-d_g loop:  3
-...
-final parameters
-dist_type:  error
-bootstrapping_tech:  3
-sec_level:  STD128Q
-expected decryption failure rate:  -40
-actual decryption failure rate:  -49.84773922673193
-num_of_inputs:  2
-num_of_samples:  200
-lattice dimension n:  483
-ringsize N:  1024
-lattice modulus n:  2048
-size of ring modulus Q:  27.0
-optimal key switching modulus  Qks:  16384.0
-gadget digit base B_g:  512
-key switching digit base B_ks:  32
-key switching digit size B_ks:  3
-BootstrapKeyGenTime: 1837
-BootstrappingKeySize: 32168833
-KeySwitchingKeySize: 382746661
-CiphertextSize: 3909
-EvalBinGateTime: 95
-command args:  -n 483 -N 1024 -q 2048 -Q 27 -k 16384 -g 512 -r 32 -b 32 -s 3.19 -t 3 -d 0 -I 2 -i 1000
-table entry:  { 27, 2048, 483, 2048, 16384, 3.19, 32, 512, 32, 10, GAUSSIAN }
+# search: rank the whole space in closed form, then measure the few that matter
+docker compose run --rm estimator \
+    sage -python scripts/paramsestimator/dse.py search --level STD128 --target -64 \
+        --security estimator --tolerance 1
 
-d_g loop:  4
-...
-final parameters
-dist_type:  error
-bootstrapping_tech:  3
-sec_level:  STD128Q
-expected decryption failure rate:  -40
-actual decryption failure rate:  -55.07663606073691
-num_of_inputs:  2
-num_of_samples:  200
-lattice dimension n:  483
-ringsize N:  1024
-lattice modulus n:  2048
-size of ring modulus Q:  27.0
-optimal key switching modulus  Qks:  16384.0
-gadget digit base B_g:  128
-key switching digit base B_ks:  32
-key switching digit size B_ks:  3
-BootstrapKeyGenTime: 1928
-BootstrappingKeySize: 48248299
-KeySwitchingKeySize: 382746661
-CiphertextSize: 3909
-EvalBinGateTime: 129
-command args:  -n 483 -N 1024 -q 2048 -Q 27 -k 16384 -g 128 -r 32 -b 32 -s 3.19 -t 3 -d 0 -I 2 -i 1000
-table entry:  { 27, 2048, 483, 2048, 16384, 3.19, 32, 128, 32, 10, GAUSSIAN }
-
-out_file_ Cleanup completed.
-noise_file_ Cleanup completed.
+# select: bisect the lattice dimension on measured noise, one digit count at a time
+docker compose run --rm estimator \
+    sage -python scripts/paramsestimator/binfhe_params.py -t 2 -p STD128 -f -64 -i 200 -K 8
 ```
 
-Note that parameters are generated for digit sizes 2, 3 and 4 as indicated by the `d_g loop:` lines in the sample output. One should choose output parameters for the digit size that provides the best performance (e.g., digit size 3 for the sample output from above).
-- Digit size influences runtime performance and noise level, which consequently affects the decryption failure rate.
-- The performance for 32-bit native word size is always better than for 64-bit word size; we restrict the maximum size of the modulus to 28 bits to use 32-bit native word size (28 bits is the maximum modulus size supported for 32-bit words in OpenFHE).
-- The input parameter key-switching digit size d_ks influences the bootstrapping keygen time (in generating the internal key switching key), key switching key size and the noise level. A higher value of d_ks results in faster keygen time and smaller key size but larger noise.
+Full cold start, including the recalibration step most people skip:
+**[docs/getting-started.md](docs/getting-started.md)**.
 
-To bypass the `Parameter Selector` prompts, execute binfhe_params.py with any of {t, d, p, f, I, i, k, n} arguments e.g.,
-```
-sage -python scripts/paramsestimator/binfhe_params.py -t 3 -d 0 -p STD128Q -f -40 -I 2 -i 200 -k 3 -l 2 -u 2 -n 8
-```
-or
-```
-sage -python scripts/paramsestimator/binfhe_params.py -t 3 -d 0 -p STD128Q -n 8
-```
-to select the same set of input parameters used in the example run from above.
+## Two flows
 
-To iterate through all valid combinations of {p, I, d} arguments for a given t argument, execute binfhe_params.py with a -t argument and the --all flag e.g.,
-```
-sage -python scripts/paramsestimator/binfhe_params.py -t 3 --all
-```
-for LMKCDEY.
- 
-## Instructions for binfhe_params_validator.py
+**Predict, then verify** (`dse.py`) enumerates the reachable parameter space,
+prunes it in closed form, ranks the survivors on a Pareto front over gate time,
+key material and failure margin, and hands you a measurement plan for the
+handful whose verdict a measurement would actually change. A hundred million
+configurations are scored in minutes; the library runs only on the few that
+survive. It searches per-coefficient gadget maps, both accumulator word sizes,
+and the certified security boundary in the lattice dimension.
+[docs/dse-flow.md](docs/dse-flow.md)
 
-To calculate noise std deviation and probability of failure for a specific named BINFHE_PARAMSET within OpenFHE, execute binfhe_params_validator.py with the appropriate set of {p, t, I, i} arguments e.g.,
-```
-python3 scripts/paramsestimator/binfhe_params_validator.py -p STD128_4 -t 2 -I 4 -i 1000
-```
-for 1000 iterations of 4-input GINX at STD128.
+**The parameter selector** (`binfhe_params.py`) measures every candidate it
+considers: for each gadget digit count it bisects the lattice dimension on
+measured noise until the failure target is met, then names the fastest
+configuration that met it, with a `table entry:` line pastable into OpenFHE.
+Slower, single-base, and independent of the models, which is what makes it a
+useful control on them. [docs/legacy-flow.md](docs/legacy-flow.md)
 
-To calculate noise std deviation and probability of failure for all named BINFHE_PARAMSET within OpenFHE, execute binfhe_params_validator.py with -p ALL e.g.,
+Both share the security cache, the measurement harness and the noise model.
+
+## Before trusting a number
+
+- **Only measurement is evidence.** Everything a search prints before its plan
+  is run is a prediction, and every prediction carries a band.
+- **Gate times are per machine and per build.** The shipped cost cells describe
+  one 8-core i7-9700 at the pinned OpenFHE, under one thread count and one
+  OpenMP runtime, and each regime's table names the commit its cells were timed
+  on. On your hardware they describe someone else's CPU: recalibrate before
+  believing a ranking ([docs/cost-model.md](docs/cost-model.md)). Cells never
+  extrapolate across methods, so recalibrating the one method you search is a
+  complete answer for that method -- and the default; a ranking of one method
+  against another needs all of them measured on your box. Noise and security are
+  arithmetic and carry over.
+- **The models refuse rather than extrapolate.** A candidate outside the
+  measured domain, or with no cost cell, or whose security was never priced, is
+  reported as unrankable and counted, not scored on a guess.
+- **A low noise figure is not correctness.** Every measurement records the
+  binary's own failure count alongside sigma, because a gate can return a
+  clean, low-noise encryption of the wrong bit.
+- **The failure probabilities in OpenFHE's parameter-set comments are this
+  tool's output, on 109 of the 112 rows.** At the pinned release the labels in
+  `BINFHE_PARAMSET_LIST` come from a measured, per-key certification, rounded
+  toward zero from its pessimistic end, so reproducing one is a check and not a
+  coincidence: the 108 rows the search selected, and `MEDIUM`, which is not
+  searched but is measured the same way (2^-38.9 ± 0.4 over 32 keys, a label
+  of 2^-38). `TOY`, `TOY_MULTI_BASE` and `SIGNED_MOD_TEST` keep their earlier
+  labels, as does any older OpenFHE release: those predate multi-key
+  measurement, and a disagreement with them is an output of this work.
+
+## The pin
+
+The image builds one pinned OpenFHE revision, the release tag `v1.6.2`. It
+appears in `Dockerfile` and twice in `docker-compose.yml`, and all three move
+together.
+At this pin the library's own parameter table is the table this tool selected
+under the `conservative` security model, so the tools that read "the shipped
+sets" read this tool's output; the 41-row table the library shipped before any
+re-selection is kept in
+`scripts/paramsestimator/fixtures/binfhecontext-238153db.cpp`.
+
 ```
-python3 scripts/paramsestimator/binfhe_params_validator.py -p ALL -i 1000
+OPENFHE_REF=<release tag or full 40-char sha> MAKE_JOBS=8 docker compose build
 ```
 
-To calculate noise std deviation and probability of failure for the `commandline arguments` printed out by the binfhe_params.py script, execute binfhe_params_validator.py without a -p argument and with the `commandline arguments` output e.g.,
+Do not go below `v1.6.0`: `v1.5.1` and earlier lack the
+digit-decomposition carry fix these noise measurements depend on, the
+per-dimension gadget bases, and the `BTKeyGen` fix multi-key measurement needs.
+What each pin moved, and what to re-measure after a bump, is in
+[docs/image-and-pins.md](docs/image-and-pins.md).
+
+## Documentation
+
+| page | contents |
+|---|---|
+| [getting-started.md](docs/getting-started.md) | cold start in eight phases, with commands and outputs; editing; native install |
+| [dse-flow.md](docs/dse-flow.md) | search, plan, measure, decide, validate; reading a frontier |
+| [legacy-flow.md](docs/legacy-flow.md) | the selector and the validator, and what their output means |
+| [methodology.md](docs/methodology.md) | predict-then-verify, the eleven gates, and the rules the design follows |
+| [noise-model.md](docs/noise-model.md) | the noise terms, what is derived and what is calibrated, bands, domain, validation |
+| [cost-model.md](docs/cost-model.md) | the gate-time form, cells, regimes, and how to recalibrate |
+| [security.md](docs/security.md) | tables against the estimator, security models, tolerance, the cache, boundary dimensions |
+| [verification.md](docs/verification.md) | per-key certification, the four verdicts, sizing a run |
+| [measurement-practice.md](docs/measurement-practice.md) | how to take a measurement that means something |
+| [image-and-pins.md](docs/image-and-pins.md) | the image, the pin, one library, the 32-bit hybrid |
+| [tooling.md](docs/tooling.md) | every script and module, one line each |
+| [glossary.md](docs/glossary.md) | the symbols and the jargon |
+
+## Tests
+
 ```
-python3 scripts/paramsestimator/binfhe_params_validator.py -n 483 -N 1024 -q 2048 -Q 27 -k 16384 -g 512 -r 32 -b 32 -s 3.19 -t 3 -d 0 -I 2 -i 1000
+sage -python tests/test_dse.py   # inside the container
+python3 tests/test_dse.py        # on a host that has numpy and scipy
 ```
-for the `d_g loop: 3` parameters from above.
+
+Prints `all checks passed`. Use `sage -python` in the container: the suite
+reaches `dse_model`, which imports SciPy, and the container's bare `python3`
+has none.
