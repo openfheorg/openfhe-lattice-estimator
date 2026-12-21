@@ -1,5 +1,269 @@
 {
  "boundaries": {
+  "conservative|STD128Q|error|quantum": {
+   "13": 443,
+   "14": 483,
+   "15": 524,
+   "16": 565,
+   "17": 606,
+   "18": 646,
+   "19": 687,
+   "20": 728,
+   "21": 768
+  },
+  "conservative|STD128Q|error|quantum|tol1": {
+   "13": 439,
+   "14": 480,
+   "15": 520,
+   "16": 560,
+   "17": 601,
+   "18": 641,
+   "19": 682,
+   "20": 722,
+   "21": 763
+  },
+  "conservative|STD128Q|ternary|quantum": {
+   "13": 522,
+   "14": 562,
+   "15": 603,
+   "16": 645,
+   "17": 685,
+   "18": 726,
+   "19": 767,
+   "20": 808,
+   "21": 849
+  },
+  "conservative|STD128Q|ternary|quantum|tol1": {
+   "13": 517,
+   "14": 558,
+   "15": 598,
+   "16": 639,
+   "17": 680,
+   "18": 721,
+   "19": 761,
+   "20": 802,
+   "21": 842
+  },
+  "conservative|STD128|error|classical": {
+   "13": 414,
+   "14": 453,
+   "15": 492,
+   "16": 531,
+   "17": 570,
+   "18": 608,
+   "19": 647,
+   "20": 686,
+   "21": 725
+  },
+  "conservative|STD128|error|classical|tol1": {
+   "13": 411,
+   "14": 450,
+   "15": 488,
+   "16": 527,
+   "17": 565,
+   "18": 604,
+   "19": 642,
+   "20": 681,
+   "21": 719
+  },
+  "conservative|STD128|ternary|classical": {
+   "13": 497,
+   "14": 536,
+   "15": 574,
+   "16": 613,
+   "17": 651,
+   "18": 691,
+   "19": 729,
+   "20": 768,
+   "21": 807
+  },
+  "conservative|STD128|ternary|classical|tol1": {
+   "13": 493,
+   "14": 532,
+   "15": 570,
+   "16": 609,
+   "17": 647,
+   "18": 686,
+   "19": 724,
+   "20": 763,
+   "21": 801
+  },
+  "conservative|STD192Q|error|quantum": {
+   "13": 660,
+   "14": 718,
+   "15": 776,
+   "16": 834,
+   "17": 893,
+   "18": 951,
+   "19": 1009,
+   "20": 1068,
+   "21": 1126
+  },
+  "conservative|STD192Q|error|quantum|tol1": {
+   "13": 657,
+   "14": 715,
+   "15": 772,
+   "16": 831,
+   "17": 888,
+   "18": 946,
+   "19": 1004,
+   "20": 1062,
+   "21": 1120
+  },
+  "conservative|STD192Q|ternary|quantum": {
+   "13": 796,
+   "14": 855,
+   "15": 913,
+   "16": 973,
+   "17": 1030,
+   "18": 1089,
+   "19": 1148,
+   "20": 1207,
+   "21": 1265
+  },
+  "conservative|STD192Q|ternary|quantum|tol1": {
+   "13": 792,
+   "14": 851,
+   "15": 909,
+   "16": 968,
+   "17": 1027,
+   "18": 1084,
+   "19": 1143,
+   "20": 1201,
+   "21": 1258
+  },
+  "conservative|STD192|error|classical": {
+   "13": 622,
+   "14": 678,
+   "15": 734,
+   "16": 789,
+   "17": 845,
+   "18": 901,
+   "19": 956,
+   "20": 1012,
+   "21": 1068
+  },
+  "conservative|STD192|error|classical|tol1": {
+   "13": 619,
+   "14": 675,
+   "15": 730,
+   "16": 785,
+   "17": 841,
+   "18": 896,
+   "19": 952,
+   "20": 1007,
+   "21": 1062
+  },
+  "conservative|STD192|ternary|classical": {
+   "13": 756,
+   "14": 813,
+   "15": 868,
+   "16": 924,
+   "17": 980,
+   "18": 1036,
+   "19": 1091,
+   "20": 1148,
+   "21": 1202
+  },
+  "conservative|STD192|ternary|classical|tol1": {
+   "13": 753,
+   "14": 808,
+   "15": 864,
+   "16": 920,
+   "17": 975,
+   "18": 1031,
+   "19": 1087,
+   "20": 1142,
+   "21": 1198
+  },
+  "conservative|STD256Q|error|quantum": {
+   "13": 871,
+   "14": 945,
+   "15": 1020,
+   "16": 1094,
+   "17": 1169,
+   "18": 1243,
+   "19": 1318,
+   "20": 1393,
+   "21": 1467
+  },
+  "conservative|STD256Q|error|quantum|tol1": {
+   "13": 867,
+   "14": 942,
+   "15": 1016,
+   "16": 1090,
+   "17": 1165,
+   "18": 1239,
+   "19": 1313,
+   "20": 1388,
+   "21": 1462
+  },
+  "conservative|STD256Q|ternary|quantum": {
+   "13": 1060,
+   "14": 1136,
+   "15": 1211,
+   "16": 1287,
+   "17": 1361,
+   "18": 1437,
+   "19": 1512,
+   "20": 1587,
+   "21": 1661
+  },
+  "conservative|STD256Q|ternary|quantum|tol1": {
+   "13": 1056,
+   "14": 1132,
+   "15": 1206,
+   "16": 1282,
+   "17": 1357,
+   "18": 1431,
+   "19": 1506,
+   "20": 1582,
+   "21": 1655
+  },
+  "conservative|STD256|error|classical": {
+   "13": 823,
+   "14": 894,
+   "15": 966,
+   "16": 1037,
+   "17": 1108,
+   "18": 1180,
+   "19": 1251,
+   "20": 1323,
+   "21": 1394
+  },
+  "conservative|STD256|error|classical|tol1": {
+   "13": 820,
+   "14": 891,
+   "15": 962,
+   "16": 1033,
+   "17": 1104,
+   "18": 1176,
+   "19": 1247,
+   "20": 1318,
+   "21": 1389
+  },
+  "conservative|STD256|ternary|classical": {
+   "13": 1008,
+   "14": 1080,
+   "15": 1152,
+   "16": 1223,
+   "17": 1295,
+   "18": 1366,
+   "19": 1438,
+   "20": 1510,
+   "21": 1581
+  },
+  "conservative|STD256|ternary|classical|tol1": {
+   "13": 1004,
+   "14": 1076,
+   "15": 1147,
+   "16": 1219,
+   "17": 1290,
+   "18": 1362,
+   "19": 1433,
+   "20": 1505,
+   "21": 1576
+  },
   "standard|STD128Q|ternary|quantum": {
    "12": 481,
    "13": 522,
@@ -197,6 +461,350 @@
   }
  },
  "entries": {
+  "conservative|STD128Q|error|quantum": {
+   "1024": 27,
+   "2048": 52,
+   "443": 13,
+   "483": 14,
+   "512": 14,
+   "524": 15,
+   "565": 16,
+   "606": 17,
+   "646": 18,
+   "687": 19,
+   "728": 20,
+   "768": 21
+  },
+  "conservative|STD128Q|error|quantum|tol1": {
+   "1024": 27,
+   "2048": 52,
+   "4096": 60,
+   "439": 13,
+   "480": 14,
+   "512": 14,
+   "520": 15,
+   "560": 16,
+   "601": 17,
+   "641": 18,
+   "682": 19,
+   "722": 20,
+   "763": 21
+  },
+  "conservative|STD128Q|ternary|quantum": {
+   "1024": 25,
+   "2048": 50,
+   "512": 12,
+   "522": 13,
+   "562": 14,
+   "603": 15,
+   "645": 16,
+   "685": 17,
+   "726": 18,
+   "767": 19,
+   "808": 20,
+   "849": 21
+  },
+  "conservative|STD128Q|ternary|quantum|tol1": {
+   "1024": 25,
+   "2048": 50,
+   "4096": 60,
+   "512": 12,
+   "517": 13,
+   "558": 14,
+   "598": 15,
+   "639": 16,
+   "680": 17,
+   "721": 18,
+   "761": 19,
+   "802": 20,
+   "842": 21
+  },
+  "conservative|STD128|error|classical": {
+   "1024": 28,
+   "2048": 55,
+   "414": 13,
+   "453": 14,
+   "492": 15,
+   "512": 15,
+   "531": 16,
+   "570": 17,
+   "608": 18,
+   "647": 19,
+   "686": 20,
+   "725": 21
+  },
+  "conservative|STD128|error|classical|tol1": {
+   "1024": 28,
+   "2048": 55,
+   "4096": 60,
+   "411": 13,
+   "450": 14,
+   "488": 15,
+   "512": 15,
+   "527": 16,
+   "565": 17,
+   "604": 18,
+   "642": 19,
+   "681": 20,
+   "719": 21
+  },
+  "conservative|STD128|ternary|classical": {
+   "1024": 26,
+   "2048": 53,
+   "497": 13,
+   "512": 13,
+   "536": 14,
+   "574": 15,
+   "613": 16,
+   "651": 17,
+   "691": 18,
+   "729": 19,
+   "768": 20,
+   "807": 21
+  },
+  "conservative|STD128|ternary|classical|tol1": {
+   "1024": 26,
+   "2048": 53,
+   "4096": 60,
+   "493": 13,
+   "512": 13,
+   "532": 14,
+   "570": 15,
+   "609": 16,
+   "647": 17,
+   "686": 18,
+   "724": 19,
+   "763": 20,
+   "801": 21
+  },
+  "conservative|STD192Q|error|quantum": {
+   "1009": 19,
+   "1024": 19,
+   "1068": 20,
+   "1126": 21,
+   "2048": 36,
+   "512": 10,
+   "660": 13,
+   "718": 14,
+   "776": 15,
+   "834": 16,
+   "893": 17,
+   "951": 18
+  },
+  "conservative|STD192Q|error|quantum|tol1": {
+   "1004": 19,
+   "1024": 19,
+   "1062": 20,
+   "1120": 21,
+   "2048": 37,
+   "4096": 60,
+   "512": 10,
+   "657": 13,
+   "715": 14,
+   "772": 15,
+   "831": 16,
+   "888": 17,
+   "946": 18
+  },
+  "conservative|STD192Q|ternary|quantum": {
+   "1024": 16,
+   "1030": 17,
+   "1089": 18,
+   "1148": 19,
+   "1207": 20,
+   "1265": 21,
+   "2048": 34,
+   "512": 8,
+   "796": 13,
+   "855": 14,
+   "913": 15,
+   "973": 16
+  },
+  "conservative|STD192Q|ternary|quantum|tol1": {
+   "1024": 16,
+   "1027": 17,
+   "1084": 18,
+   "1143": 19,
+   "1201": 20,
+   "1258": 21,
+   "2048": 34,
+   "4096": 60,
+   "512": 8,
+   "792": 13,
+   "851": 14,
+   "909": 15,
+   "968": 16
+  },
+  "conservative|STD192|error|classical": {
+   "1012": 20,
+   "1024": 20,
+   "1068": 21,
+   "2048": 38,
+   "512": 11,
+   "622": 13,
+   "678": 14,
+   "734": 15,
+   "789": 16,
+   "845": 17,
+   "901": 18,
+   "956": 19
+  },
+  "conservative|STD192|error|classical|tol1": {
+   "1007": 20,
+   "1024": 20,
+   "1062": 21,
+   "2048": 38,
+   "4096": 60,
+   "512": 11,
+   "619": 13,
+   "675": 14,
+   "730": 15,
+   "785": 16,
+   "841": 17,
+   "896": 18,
+   "952": 19
+  },
+  "conservative|STD192|ternary|classical": {
+   "1024": 17,
+   "1036": 18,
+   "1091": 19,
+   "1148": 20,
+   "1202": 21,
+   "2048": 36,
+   "512": 8,
+   "756": 13,
+   "813": 14,
+   "868": 15,
+   "924": 16,
+   "980": 17
+  },
+  "conservative|STD192|ternary|classical|tol1": {
+   "1024": 17,
+   "1031": 18,
+   "1087": 19,
+   "1142": 20,
+   "1198": 21,
+   "2048": 36,
+   "4096": 60,
+   "512": 8,
+   "753": 13,
+   "808": 14,
+   "864": 15,
+   "920": 16,
+   "975": 17
+  },
+  "conservative|STD256Q|error|quantum": {
+   "1020": 15,
+   "1024": 15,
+   "1094": 16,
+   "1169": 17,
+   "1243": 18,
+   "1318": 19,
+   "1393": 20,
+   "1467": 21,
+   "2048": 28,
+   "512": 8,
+   "871": 13,
+   "945": 14
+  },
+  "conservative|STD256Q|error|quantum|tol1": {
+   "1016": 15,
+   "1024": 15,
+   "1090": 16,
+   "1165": 17,
+   "1239": 18,
+   "1313": 19,
+   "1388": 20,
+   "1462": 21,
+   "2048": 28,
+   "4096": 56,
+   "512": 8,
+   "867": 13,
+   "942": 14
+  },
+  "conservative|STD256Q|ternary|quantum": {
+   "1024": 12,
+   "1060": 13,
+   "1136": 14,
+   "1211": 15,
+   "1287": 16,
+   "1361": 17,
+   "1437": 18,
+   "1512": 19,
+   "1587": 20,
+   "1661": 21,
+   "2048": 26
+  },
+  "conservative|STD256Q|ternary|quantum|tol1": {
+   "1024": 12,
+   "1056": 13,
+   "1132": 14,
+   "1206": 15,
+   "1282": 16,
+   "1357": 17,
+   "1431": 18,
+   "1506": 19,
+   "1582": 20,
+   "1655": 21,
+   "2048": 26,
+   "4096": 53
+  },
+  "conservative|STD256|error|classical": {
+   "1024": 15,
+   "1037": 16,
+   "1108": 17,
+   "1180": 18,
+   "1251": 19,
+   "1323": 20,
+   "1394": 21,
+   "2048": 30,
+   "512": 8,
+   "823": 13,
+   "894": 14,
+   "966": 15
+  },
+  "conservative|STD256|error|classical|tol1": {
+   "1024": 15,
+   "1033": 16,
+   "1104": 17,
+   "1176": 18,
+   "1247": 19,
+   "1318": 20,
+   "1389": 21,
+   "2048": 30,
+   "4096": 59,
+   "512": 8,
+   "820": 13,
+   "891": 14,
+   "962": 15
+  },
+  "conservative|STD256|ternary|classical": {
+   "1008": 13,
+   "1024": 13,
+   "1080": 14,
+   "1152": 15,
+   "1223": 16,
+   "1295": 17,
+   "1366": 18,
+   "1438": 19,
+   "1510": 20,
+   "1581": 21,
+   "2048": 27
+  },
+  "conservative|STD256|ternary|classical|tol1": {
+   "1004": 13,
+   "1024": 13,
+   "1076": 14,
+   "1147": 15,
+   "1219": 16,
+   "1290": 17,
+   "1362": 18,
+   "1433": 19,
+   "1505": 20,
+   "1576": 21,
+   "2048": 27,
+   "4096": 56
+  },
   "standard|STD128Q|error|quantum": {
    "1009": 26,
    "1024": 27,
@@ -2291,6 +2899,126 @@
  },
  "estimator_ref": "53da5982597709ba0fdf94ea37a84d822310fd84",
  "meta": {
+  "conservative|STD128Q|error|quantum": {
+   "model_description": "conservative (classical MATZOV, quantum LaaMosPol14; denied: bkw, arora-gb)",
+   "target_bits": 128,
+   "tolerance_bits": 0
+  },
+  "conservative|STD128Q|error|quantum|tol1": {
+   "model_description": "conservative (classical MATZOV, quantum LaaMosPol14; denied: bkw, arora-gb)",
+   "target_bits": 127,
+   "tolerance_bits": 1
+  },
+  "conservative|STD128Q|ternary|quantum": {
+   "model_description": "conservative (classical MATZOV, quantum LaaMosPol14; denied: bkw, arora-gb)",
+   "target_bits": 128,
+   "tolerance_bits": 0
+  },
+  "conservative|STD128Q|ternary|quantum|tol1": {
+   "model_description": "conservative (classical MATZOV, quantum LaaMosPol14; denied: bkw, arora-gb)",
+   "target_bits": 127,
+   "tolerance_bits": 1
+  },
+  "conservative|STD128|error|classical": {
+   "model_description": "conservative (classical MATZOV, quantum LaaMosPol14; denied: bkw, arora-gb)",
+   "target_bits": 128,
+   "tolerance_bits": 0
+  },
+  "conservative|STD128|error|classical|tol1": {
+   "model_description": "conservative (classical MATZOV, quantum LaaMosPol14; denied: bkw, arora-gb)",
+   "target_bits": 127,
+   "tolerance_bits": 1
+  },
+  "conservative|STD128|ternary|classical": {
+   "model_description": "conservative (classical MATZOV, quantum LaaMosPol14; denied: bkw, arora-gb)",
+   "target_bits": 128,
+   "tolerance_bits": 0
+  },
+  "conservative|STD128|ternary|classical|tol1": {
+   "model_description": "conservative (classical MATZOV, quantum LaaMosPol14; denied: bkw, arora-gb)",
+   "target_bits": 127,
+   "tolerance_bits": 1
+  },
+  "conservative|STD192Q|error|quantum": {
+   "model_description": "conservative (classical MATZOV, quantum LaaMosPol14; denied: bkw, arora-gb)",
+   "target_bits": 192,
+   "tolerance_bits": 0
+  },
+  "conservative|STD192Q|error|quantum|tol1": {
+   "model_description": "conservative (classical MATZOV, quantum LaaMosPol14; denied: bkw, arora-gb)",
+   "target_bits": 191,
+   "tolerance_bits": 1
+  },
+  "conservative|STD192Q|ternary|quantum": {
+   "model_description": "conservative (classical MATZOV, quantum LaaMosPol14; denied: bkw, arora-gb)",
+   "target_bits": 192,
+   "tolerance_bits": 0
+  },
+  "conservative|STD192Q|ternary|quantum|tol1": {
+   "model_description": "conservative (classical MATZOV, quantum LaaMosPol14; denied: bkw, arora-gb)",
+   "target_bits": 191,
+   "tolerance_bits": 1
+  },
+  "conservative|STD192|error|classical": {
+   "model_description": "conservative (classical MATZOV, quantum LaaMosPol14; denied: bkw, arora-gb)",
+   "target_bits": 192,
+   "tolerance_bits": 0
+  },
+  "conservative|STD192|error|classical|tol1": {
+   "model_description": "conservative (classical MATZOV, quantum LaaMosPol14; denied: bkw, arora-gb)",
+   "target_bits": 191,
+   "tolerance_bits": 1
+  },
+  "conservative|STD192|ternary|classical": {
+   "model_description": "conservative (classical MATZOV, quantum LaaMosPol14; denied: bkw, arora-gb)",
+   "target_bits": 192,
+   "tolerance_bits": 0
+  },
+  "conservative|STD192|ternary|classical|tol1": {
+   "model_description": "conservative (classical MATZOV, quantum LaaMosPol14; denied: bkw, arora-gb)",
+   "target_bits": 191,
+   "tolerance_bits": 1
+  },
+  "conservative|STD256Q|error|quantum": {
+   "model_description": "conservative (classical MATZOV, quantum LaaMosPol14; denied: bkw, arora-gb)",
+   "target_bits": 256,
+   "tolerance_bits": 0
+  },
+  "conservative|STD256Q|error|quantum|tol1": {
+   "model_description": "conservative (classical MATZOV, quantum LaaMosPol14; denied: bkw, arora-gb)",
+   "target_bits": 255,
+   "tolerance_bits": 1
+  },
+  "conservative|STD256Q|ternary|quantum": {
+   "model_description": "conservative (classical MATZOV, quantum LaaMosPol14; denied: bkw, arora-gb)",
+   "target_bits": 256,
+   "tolerance_bits": 0
+  },
+  "conservative|STD256Q|ternary|quantum|tol1": {
+   "model_description": "conservative (classical MATZOV, quantum LaaMosPol14; denied: bkw, arora-gb)",
+   "target_bits": 255,
+   "tolerance_bits": 1
+  },
+  "conservative|STD256|error|classical": {
+   "model_description": "conservative (classical MATZOV, quantum LaaMosPol14; denied: bkw, arora-gb)",
+   "target_bits": 256,
+   "tolerance_bits": 0
+  },
+  "conservative|STD256|error|classical|tol1": {
+   "model_description": "conservative (classical MATZOV, quantum LaaMosPol14; denied: bkw, arora-gb)",
+   "target_bits": 255,
+   "tolerance_bits": 1
+  },
+  "conservative|STD256|ternary|classical": {
+   "model_description": "conservative (classical MATZOV, quantum LaaMosPol14; denied: bkw, arora-gb)",
+   "target_bits": 256,
+   "tolerance_bits": 0
+  },
+  "conservative|STD256|ternary|classical|tol1": {
+   "model_description": "conservative (classical MATZOV, quantum LaaMosPol14; denied: bkw, arora-gb)",
+   "target_bits": 255,
+   "tolerance_bits": 1
+  },
   "standard|STD128Q|error|quantum": {
    "model_description": "standard (classical BDGL16, quantum LaaMosPol14; denied: bkw, bdd_hybrid, bdd_mitm_hybrid, dual_hybrid, dual_mitm_hybrid, arora-gb)",
    "target_bits": 128,

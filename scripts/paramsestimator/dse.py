@@ -175,7 +175,7 @@ def cmd_doctor(a):
               " UNPRICED there" % len(nol))
     if zer:
         print("  note    %d LMKCDEY cells price numAutoKeys at zero gate cost: the term"
-              " measured below the 125 us quantum (< 170 us/gate at w=10)" % len(zer))
+              " measured below the 125 us quantum (< 335 us/gate at w=10)" % len(zer))
     print("  %-7s %s" % ("ok", m.cost_provenance()))
     for reg in sorted(m.COST_REGIMES):
         r = m.COST_REGIMES[reg]
@@ -205,6 +205,14 @@ def cmd_doctor(a):
         ref = c.get('estimator_ref')
         print("  %-7s priced against estimator %s"
               % ("ok" if ref else "note", ref or "UNRECORDED -- provenance unknown"))
+        model = sec.active_model()
+        mine = [k for k in ents if k.startswith(model + "|")]
+        print("  %-7s security model in force: %s (%d of the %d keys)"
+              % ("ok" if mine else "EMPTY", model, len(mine), len(ents)))
+        if ents and not mine:
+            ok = False
+            print("          nothing is priced under it: price it, or set "
+                  "ESTIMATOR_SECURITY_MODEL to a priced model")
         if not ents:
             ok = False
             print("          run: sage -python dse_security.py price --level ... "
@@ -269,14 +277,19 @@ def cmd_search(a):
         grid=grid or None, word_size=a.word_size, multi_base=a.multi_base,
         limit=a.limit, level=a.level, sec_source=a.security,
         sec_tolerance=a.tolerance)
+    import dse_security as sec
+    print("security: %s, model %s, tolerance %d" % (a.security, sec.active_model(), a.tolerance))
+    band = e.KEY_TIE_BAND if a.key_tie_band is None else a.key_tie_band / 100.0
     e.report(a.target, total, counts, kept, explain=a.explain,
-             level=a.level, method=a.method, tolerance=a.tolerance, limit=a.limit)
+             level=a.level, method=a.method, tolerance=a.tolerance, limit=a.limit,
+             tie_band=band)
     if not kept:
         return 1
     front = e.pareto(kept)
-    pick = e.default_policy(front)
+    pick = e.default_policy(front, band)
     out = dict(level=a.level, target=a.target, method=a.method,
                tolerance=a.tolerance, security=a.security,
+               security_model=sec.active_model(), key_tie_band=band,
                frontier=[_jsonable(c) for c in front],
                pick=_jsonable(pick) if pick else None)
     if a.save:
@@ -591,6 +604,9 @@ def main(argv=None):
                    help='bits below nominal a level may certify (estimator only)')
     s.add_argument('--limit', type=int,
                    help='stop after this many GRID POINTS. It truncates the enumeration, not the printed rows: a small value makes the search refuse everything for lack of candidates, which reads exactly like a real refusal')
+    s.add_argument('--key-tie-band', type=float, default=None, dest='key_tie_band',
+                   help='least key material within this many PERCENT of the best score wins '
+                        '(default 1: one speed to the cost model). 0 = fastest outright')
     s.add_argument('--explain', action='store_true')
     s.add_argument('--save', help='write the frontier to JSON for `plan`')
     s.set_defaults(fn=cmd_search)

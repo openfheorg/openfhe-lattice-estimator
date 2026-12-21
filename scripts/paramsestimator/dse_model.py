@@ -320,7 +320,7 @@ def accumulator_var_at_Q(gadget_map, log_q_big, k_acc, N, method="GINX", autokey
                 "AP needs base_r and q: its external-product count is "
                 "digitsR*(1-1/baseR) with digitsR = GetDigitCount(q, baseR), so "
                 "neither can be assumed")
-        return K_ACC_AP * N * ap_products_per_coeff(q, base_r) * total
+        return K_ACC_AP * N * ap_products_per_coeff(acc_modulus(q, N), base_r) * total
     return k_acc * N * total
 
 
@@ -896,20 +896,95 @@ def bias_amplification(inputs):
 # failure probability -- per key, then a quantile
 # --------------------------------------------------------------------------
 
-def log2_pf(sigma_k, inputs, q, bias=0.0):
-    """log2 failure probability for ONE key, given that key's realised offset.
+# Two-sided 0.9 quantile of a standard normal: nine keys in ten have a smaller |offset|.
+Z_90_TWO_SIDED = 1.6449
 
-        x = (thresh - inputs*b) / (sqrt(2*inputs) * sigma)
-        log2Pf = log2(erfcx(x)) - x^2*log2(e)
 
-    thresh = q/(2p) with p = 2*inputs, the distance to the decision boundary.
+# The largest LWE modulus q the search offers, as a multiple of 2N. Above 2N the
+# library (from openfhe-development #1464) switches the summed gate input to 2N
+# just before the accumulator, splitting rounding ties so the error has zero mean
+# (for LMKCDEY to the nearest odd value): each input's own q_KS -> q rounding is
+# r^2 times smaller relative to the window, and the coarse rounding happens once.
+# 4 (q = 8N) leaves the odd rounding within 3% of its continuous limit.
+Q_OVER_2N = 4
+LMKCDEY_Q_OVER_2N = Q_OVER_2N
+
+
+def acc_modulus(q, N):
+    """The modulus the accumulator rotates by: q, or 2N for q above 2N. AP's
+    refresh-key digits are counted against it."""
+    return min(int(q), 2 * int(N))
+
+
+def nearest_rounding_var(r):
+    """Variance of rounding to the nearest integer from a grid of spacing 1/r,
+    ties split evenly: (1 - 1/r^2)/12."""
+    return (1.0 - 1.0 / (r * r)) / 12.0
+
+
+def odd_rounding_var(r):
+    """Variance of rounding to the nearest odd integer from a grid of spacing 1/r.
+
+    Over the 2r grid points per period the error takes each value (k - r)/r once
+    for k = 1 .. 2r-1, and +-1 at the tie, which the library splits evenly by an
+    independent bit. r = 4 gives 0.34375; r -> infinity gives 1/3.
     """
-    p = 2 * inputs
-    thresh = float(q) / (2 * p)
-    x = (thresh - bias_amplification(inputs) * bias) / (sqrt(2.0 * inputs) * sigma_k)
+    return (1.0 + (r - 1) * (2 * r - 1) / (3.0 * r)) / (2.0 * r)
+
+
+def input_shift(method, n, key_dist="UNIFORM_TERNARY", pooled=False, q=None, N=None):
+    """What a gate's INPUT carries besides ciphertext noise, as log2_pf keywords.
+
+    LMKCDEY rotates by odd exponents only. At q = 2N it adds 1 to every even
+    coefficient of the summed input (LMKCDEYAccSchedule): per key an offset
+    SUM(s)/2 and a variance SUM(s^2)/4, which no output-noise measurement sees.
+    `in_offset` is the offset at its 0.9 quantile across keys and `in_offset_sd`
+    its standard deviation, which key_quantile() needs; `pooled` folds the offset
+    into the variance instead (the average key). With q a multiple r*2N above 2N
+    the input is rounded to the nearest odd value at 2N instead: variance
+    odd_rounding_var(r) * SUM(s^2), plus b's rounding, and no offset, all in units
+    of q. GINX and AP carry nothing at q <= 2N; above it, the nearest rounding to
+    2N, nearest_rounding_var(r) * (SUM(s^2) + 1). See docs/noise-model.md.
+    """
+    s2 = n * SECRET_VARIANCE[key_dist]
+    if q is not None and N is not None and int(q) > 2 * int(N):
+        r = float(q) / (2 * int(N))
+        if method == "LMKCDEY":
+            return dict(in_var=r * r * (odd_rounding_var(r) * s2 + 1.0 / 12.0),
+                        in_offset=0.0, in_offset_sd=0.0)
+        return dict(in_var=r * r * nearest_rounding_var(r) * (s2 + 1.0),
+                    in_offset=0.0, in_offset_sd=0.0)
+    if method != "LMKCDEY":
+        return dict(in_var=0.0, in_offset=0.0, in_offset_sd=0.0)
+    if pooled:
+        return dict(in_var=s2 / 2.0, in_offset=0.0, in_offset_sd=0.0)
+    return dict(in_var=s2 / 4.0, in_offset=Z_90_TWO_SIDED * sqrt(s2) / 2.0,
+                in_offset_sd=sqrt(s2) / 2.0)
+
+
+def _boundary_x(sigma_k, inputs, q, bias=0.0, in_var=0.0, in_offset=0.0, **_):
+    """Distance to the decision boundary in units of sqrt(2) standard deviations."""
+    thresh = float(q) / (4 * inputs)
+    return ((thresh - bias_amplification(inputs) * bias - in_offset)
+            / sqrt(2.0 * (inputs * sigma_k * sigma_k + in_var)))
+
+
+def _log2pf_x(x):
     if x <= 0:
         return 0.0                       # noise already past the boundary
     return log2(erfcx(x)) - x * x * log2(e)
+
+
+def log2_pf(sigma_k, inputs, q, bias=0.0, in_var=0.0, in_offset=0.0, in_offset_sd=0.0):
+    """log2 failure probability for ONE key, given that key's realised offset.
+
+        x = (thresh - inputs*b - in_offset) / sqrt(2 * (inputs*sigma^2 + in_var))
+        log2Pf = log2(erfcx(x)) - x^2*log2(e)
+
+    thresh = q/(2p) with p = 2*inputs, the distance to the decision boundary.
+    in_var and in_offset are input_shift()'s; in_offset_sd is not used here.
+    """
+    return _log2pf_x(_boundary_x(sigma_k, inputs, q, bias, in_var, in_offset))
 
 
 def saturated_sigma(q, inputs=2):
@@ -1131,7 +1206,7 @@ PER_KEY_LOG2PF_SCATTER = 0.025
 Z_90 = 1.2816
 
 
-def log2pf_sensitivity(sigma_k, inputs, q):
+def log2pf_sensitivity(sigma_k, inputs, q, **shift):
     """|d log2Pf / d ln sigma|, exactly, by central difference.
 
     The obvious linearization is 2*|log2Pf|, but the erfcx term works against the
@@ -1141,7 +1216,8 @@ def log2pf_sensitivity(sigma_k, inputs, q):
     under-stating ships an optimistic set).
     """
     h = sigma_k * 1e-6
-    d = (log2_pf(sigma_k + h, inputs, q) - log2_pf(sigma_k - h, inputs, q)) / (2 * h)
+    d = (log2_pf(sigma_k + h, inputs, q, **shift)
+         - log2_pf(sigma_k - h, inputs, q, **shift)) / (2 * h)
     return abs(d * sigma_k)
 
 
@@ -1192,8 +1268,96 @@ def max_priced_autokeys(N, word_size, method, values, default=10):
     return best if best is not None else default
 
 
+def _gauss_legendre_unit(n):
+    """Gauss-Legendre nodes and weights on (0, 1)."""
+    from math import cos, pi
+    nodes, weights = [], []
+    for i in range(1, n + 1):
+        x = cos(pi * (i - 0.25) / (n + 0.5))
+        for _ in range(50):
+            p0, p1 = 1.0, x
+            for k in range(2, n + 1):
+                p0, p1 = p1, ((2 * k - 1) * x * p1 - (k - 1) * p0) / k
+            dp = n * (x * p1 - p0) / (x * x - 1.0)
+            dx = p1 / dp
+            x -= dx
+            if abs(dx) < 1e-15:
+                break
+        nodes.append(0.5 * (x + 1.0))
+        weights.append(1.0 / ((1.0 - x * x) * dp * dp))
+    return nodes, weights
+
+
+def _key_offset_nodes(n=32):
+    """|Z| for a standard normal Z at Gauss-Legendre points of its distribution."""
+    from statistics import NormalDist
+    u, w = _gauss_legendre_unit(n)
+    nd = NormalDist()
+    return [nd.inv_cdf(0.5 * (1.0 + ui)) for ui in u], w
+
+
+_KEY_Z, _KEY_W = _key_offset_nodes()
+_INV_SQRT2 = 1.0 / sqrt(2.0)
+
+
+def key_quantile(mean_ref, spread_ref, x_ref, a, z_ref, quantile_z=Z_90):
+    """The quantile ACROSS KEYS of log2Pf when keys differ in input offset.
+
+    Two things vary from key to key: the input offset, normal with a known
+    standard deviation (`a`, in units of x per standard deviation), and the
+    output-side scatter (`spread_ref` bits at the reference key, scaling with the
+    sensitivity elsewhere). A key at offset |Z| and scatter W has
+
+        log2Pf = mean_ref + L(x_ref + a*(z_ref - |Z|)) - L(x_ref) + s(|Z|)*W
+
+    and this returns the value a fraction Phi(quantile_z) of keys stay below: ONE
+    quantile over both, where a quantile of each, added, describes a rarer key
+    than it names. `x_ref`, `mean_ref` and `spread_ref` are taken at the key whose
+    offset is z_ref standard deviations. With a = 0 it is mean_ref +
+    quantile_z*spread_ref. Quadrature over 32 offsets: within 0.005 bits once the
+    scatter is half a bit, 0.1 bits as it vanishes.
+    """
+    from math import erf, exp
+    if a <= 0.0 or x_ref <= 0.0:
+        return mean_ref + quantile_z * spread_ref
+    l_ref = _log2pf_x(x_ref)
+    d_ref = x_ref / erfcx(x_ref)         # sensitivity, up to a constant
+    mus, inv = [], []
+    for z in _KEY_Z:
+        x = x_ref + a * (z_ref - z)
+        if x <= 0.0:
+            mus.append(mean_ref - l_ref)
+            inv.append(1e9)
+        else:
+            mus.append(mean_ref + _log2pf_x(x) - l_ref)
+            inv.append(1.0 / max(spread_ref * (x / erfcx(x)) / d_ref, 1e-9))
+    target = 0.5 * (1.0 + erf(quantile_z * _INV_SQRT2))
+    widest = 8.0 / min(inv)
+    lo, hi = min(mus) - widest, max(mus) + widest
+    t = mean_ref
+    # Newton on the mixture's distribution function, kept inside a bracket.
+    for _ in range(100):
+        cdf = pdf = 0.0
+        for w, mu, k in zip(_KEY_W, mus, inv):
+            v = (t - mu) * k
+            cdf += w * erf(v * _INV_SQRT2)
+            pdf += w * k * exp(-0.5 * v * v)
+        gap = 0.5 * (1.0 + cdf) - target
+        if gap < 0.0:
+            lo = t
+        else:
+            hi = t
+        step = t - gap / (pdf * 0.3989422804014327) if pdf > 0.0 else lo
+        if not lo < step < hi:
+            step = 0.5 * (lo + hi)
+        if abs(step - t) < 1e-7:
+            return step
+        t = step
+    return t
+
+
 def quantile_penalty(sigma_k, inputs, q, scatter=PER_KEY_LOG2PF_SCATTER,
-                     quantile_z=Z_90):
+                     quantile_z=Z_90, **shift):
     """Bits by which the 0.9-quantile key is worse than the mean key.
 
     THIS IS THE PENALTY CERTIFICATION ALWAYS APPLIES, and it is the half of the
@@ -1223,7 +1387,18 @@ def quantile_penalty(sigma_k, inputs, q, scatter=PER_KEY_LOG2PF_SCATTER,
     SYSTEMATIC offset, not an uncertainty. Certification does not sometimes apply
     it. The band is a two-sided uncertainty and stays separate.
     """
-    return quantile_z * log2pf_sensitivity(sigma_k, inputs, q) * scatter
+    sens = log2pf_sensitivity(sigma_k, inputs, q, **shift)
+    # The scatter is of the gate's whole deviation: a per-key offset is not
+    # diluted by the input shift's variance the way d/d(sigma) alone is.
+    sens *= 1.0 + shift.get('in_var', 0.0) / (inputs * sigma_k * sigma_k)
+    sd = shift.get('in_offset_sd', 0.0)
+    if sd <= 0.0:
+        return quantile_z * sens * scatter
+    # Keys also differ in input offset: one quantile over both (key_quantile),
+    # measured from the reference key log2_pf(**shift) describes.
+    scale = sqrt(2.0 * (inputs * sigma_k * sigma_k + shift.get('in_var', 0.0)))
+    return key_quantile(0.0, sens * scatter, _boundary_x(sigma_k, inputs, q, **shift),
+                        sd / scale, shift.get('in_offset', 0.0) / sd, quantile_z)
 
 
 def sigma_relative_uncertainty(keys, samples_per_key,
@@ -1401,7 +1576,7 @@ def btkey_bytes(N, gadget_map, log_q_big, word_bytes, method="GINX", autokeys=0,
         # ... unless the library at the pin drops the values the top position
         # cannot reach (ap_refresh_keys_per_coeff, LIB-64 SS3): 30-44% of the
         # refresh key on 27 of the 35 AP picks once it lands.
-        total *= ap_refresh_keys_per_coeff(q, base_r, compact_rk)
+        total *= ap_refresh_keys_per_coeff(acc_modulus(q, N), base_r, compact_rk)
     if method == "LMKCDEY":
         if autokeys <= 0:
             raise ValueError("LMKCDEY needs autokeys > 0 for its automorphism-key term")
@@ -1598,7 +1773,7 @@ COST_STALE = ("two-base LMKCDEY gate times in this regime: its LMKCDEY cells are
 # multi/libomp holds LMKCDEY at 41709fbc and GINX/AP at 238153db, multi/libgomp is at
 # 238153db, and the single regimes are at a0c3f2cd BY DESIGN (no OpenMP region runs at
 # one thread). pins_by_method records where each was measured.
-COST_PIN = "b59e1f291965f14fbee5172cd83a20f5b856204f"
+COST_PIN = "f87b626a1445a139638313d32c58deedc9f0ee42"
 # Regimes are re-measured one at a time after a pin move, so a regime carries
 # its OWN pin until all four agree -- and, since 2026-09-09, its cells can rest
 # on two pins by METHOD (pins_by_method), because an arm is run per method.
@@ -1626,10 +1801,30 @@ PIN_9422 = "94229558d45111bffe0d26577529a282924f9f59"
 # on; the cells are carried on the strength of the gate-time A/B recorded in
 # COST_PIN_CONTAINS, not on inspection alone.
 PIN_1285 = "128582771b50ce798bfa36d63e43b550b1b17ea0"
-# The image's pin since 2026-12-09: the commit the release tag v1.6.1 resolves
-# to. The Dockerfile names the tag; `doctor` compares this sha. Cells carried on
-# the A/B in COST_PIN_CONTAINS.
+# The release tag v1.6.1, the image's pin for part of 2026-12-09. Cells were
+# carried to it on the A/B in COST_PIN_CONTAINS.
 PIN_161 = "b59e1f291965f14fbee5172cd83a20f5b856204f"
+# The image's pin 2026-12-09 to 2026-12-13: the head of openfhe-development dev
+# then, 31 commits past v1.6.1. Both clang regimes are measured here.
+PIN_CB8B = "cb8bdcb6debac05f925d0e5df494e4440f88c183"
+MEASURED_CB8B = "2026-12-09"
+# The image's pin 2026-12-13 to 2026-12-14: the head of PR #1464 then.
+PIN_A401 = "a401c252289f20bddb0fd7c5ac29878e132f8865"
+# The image's pin 2026-12-14 to 2026-12-15: the head of PR #1464 then, dev at
+# v1.6.1.1 plus the re-selected table.
+PIN_BCEA = "bcea737b8a4221ea01d55cf374ad3fd697a308f2"
+# The image's pin 2026-12-15 to 2026-12-18: the head of PR #1464 then, dev at v1.6.1.1 plus q
+# above 2N for every method and the table re-selected with it (84 rows at q = 8N).
+# Cells are carried to it on the A/Bs in COST_PIN_CONTAINS.
+PIN_7234 = "7234088cfa8c8f808fac9c3502a92f027dfb6358"
+# The release tag v1.6.2, the image's pin since 2026-12-18. For BinFHE it is
+# 7234088c plus PR #1464's review fixes, none of them on a gate's path. Cells are
+# carried to it on the A/B in COST_PIN_CONTAINS.
+PIN_162 = "f87b626a1445a139638313d32c58deedc9f0ee42"
+# The gcc regimes were not re-measured there.
+GCC_W64_STALE = ("64-bit-word gate times in this regime: measured before cb8bdcb6 "
+                 "recompiled the native kernels, which moved the clang w64 cells 6-17%; "
+                 "re-measure under gcc")
 # What a two-base LMKCDEY map pays for running every index at the WIDEST base's
 # team width (41709fbc's one-team-width rule), as a fraction of c2 on the digits
 # the narrow-base indices do not have: gate_us += share * c2 * (n*d_max - gate_work).
@@ -1653,7 +1848,47 @@ COST_POINTS = 660
 
 # What the pin above DOES contain, in the order it matters for cost:
 COST_PIN_CONTAINS = (
-    "v1.6.1 (b59e1f29, the image's pin since 2026-12-09): the OpenFHE release tag, "
+    "v1.6.2 (f87b626a, the image's pin since 2026-12-18): the OpenFHE release tag. Its "
+    "BinFHE tree is 7234088c plus the review fixes of PR #1464: the functional "
+    "bootstraps at q above 2N, the LMKCDEY 4N check and comments. The parameter table, "
+    "the gate path and the security tables are unchanged. Gate time across the move "
+    "(gatetime-ab.sh, explicit geometry, interleaved, REPS=12, turbo off; v1.6.2 / "
+    "7234088c): STD128 1.003, STD128_3 1.011, STD192_4 0.991, STD128_LMKCDEY 1.005, "
+    "STD128_AP 0.978, STD128_3_AP 1.007. The cells are carried.",
+    "7234088c (the image's pin 2026-12-15 to 2026-12-18): the head of openfhe-development PR #1464 then, "
+    "bcea737b plus one commit that lets every method keep q at a multiple of 2N (one "
+    "modulus switch per gate after the inputs are summed; LMKCDEY rounds to odd there) "
+    "and re-selects 84 of the 108 rows at q = 8N. The accumulator and key-switch loops "
+    "and the NTT kernels are untouched. Gate time across the move (gatetime-ab.sh, "
+    "explicit geometry resolved at bcea737b since that library refuses q above 2N, "
+    "interleaved, REPS=12, turbo off; 7234088c / bcea737b): STD128 0.995, STD128_3 "
+    "1.002, STD192_4 1.000, STD128_LMKCDEY 0.983, STD128_AP 1.020, STD128_3_AP 0.997. "
+    "The cells are carried.",
+    "bcea737b (the image's pin 2026-12-14 to 2026-12-15): the head of openfhe-development PR #1464 then, "
+    "a401c252 plus one commit that re-selects 35 LMKCDEY rows and relabels them; no "
+    "code changes. Gate time across the move (gatetime-ab.sh, explicit geometry, "
+    "interleaved, REPS=12, turbo off; bcea737b / a401c252): STD128 0.997, STD128_3 "
+    "1.003, STD192_4 1.005, STD128_LMKCDEY 1.004, STD128_AP 0.994, STD128_3_AP 0.996. "
+    "The cells are carried.",
+    "a401c252 (the image's pin 2026-12-13 to 2026-12-14): the head of openfhe-development PR #1464 then, "
+    "dev at v1.6.1.1 plus the parameter table this tool selected under `conservative`, "
+    "the custom-logQ constants and the exact table scaling in BootstrapFuncCore. The 21 "
+    "BinFHE loop bodies and the native NTT kernels disassemble to the same instructions "
+    "as at cb8bdcb6. Gate time across the move (gatetime-ab.sh, explicit geometry of the "
+    "new rows, interleaved, REPS=12, turbo off; a401c252 / cb8bdcb6): STD128 0.998, "
+    "STD128_3 0.991, STD192_4 1.032, STD128_LMKCDEY 1.009, STD128_AP 1.012, "
+    "STD128_3_AP 0.989. STD192_4 is 3.2% slower on every repetition with no "
+    "instruction changed in its path: sets with a 28-bit Q run 3-6% slower from "
+    "v1.6.1.1 on, from code placement (the i7-9700's JCC erratum): builds aligned "
+    "with -mbranches-within-32B-boundaries time the same at both pins. The cells "
+    "are carried.",
+    "cb8bdcb6 (the image's pin 2026-12-09 to 2026-12-13): the head of openfhe-development dev, "
+    "31 commits past v1.6.1. #1393 and #1396 recompile the native NTT and vector "
+    "kernels, and the 64-bit-word path gets faster: against the cells measured before "
+    "it, GINX and LMKCDEY w64 gate times read 0.88-0.94 at 8 threads and 0.82-0.90 "
+    "at one, w32 within 0.98-1.04. Both clang regimes are re-measured here; nothing "
+    "is carried.",
+    "v1.6.1 (b59e1f29, the image's pin for part of 2026-12-09): the OpenFHE release tag, "
     "12858277 plus 26 dev commits. For BinFHE: formatting and documentation passes, a "
     "diagnostic stream (#1309) and #1348. The parameter table and the security tables "
     "are byte-identical, and the library's OpenMP loop bodies and native NTT kernels "
@@ -1745,23 +1980,22 @@ COST_UNREPRESENTED = (
     "there (the arm takes THREADS=<n>).",
     "n = 64 for LMKCDEY. Every cell's data now spans n = 64..N (gatecost-regime.sh, "
     "relative fit), but the linear form still cannot reach the bottom row: the "
-    "c3*N/w automorphism term does not scale with n, so at n=64 and high digit "
-    "counts the fit over-predicts by 16-33% (both runtimes, both thread modes) "
-    "against medians of 2.5-6% at n >= 256. GINX has no such term and its n=64 "
-    "rows sit within 8%. Nothing shipped or on any front has n < 256.",
-    "AP's tail, and its N=2048/w32 degeneracy. Two to four rows per AP cell sit "
-    "16-73% off the fit, scattered in n, digit count and refresh base rather than "
-    "structured -- the same single-slow-row spread the other methods show, but "
-    "wider because an AP gate runs hundreds of milliseconds so an 8-gate mean is "
-    "more exposed to one hiccup. Medians are 1.6-4.5%, in line with LMKCDEY. "
-    "Separately, at N=2048/w32 the bounded fit pins c1 to 0.0 and lets the "
-    "per-product term carry the whole n dependence: that reproduces the measured "
-    "grid but must not be extrapolated to product counts the three refresh bases "
-    "did not visit.",
-    "single slow rows. Three (libomp) to five (libgomp) of 660 timings per regime "
-    "are one 8-gate MEAN 18-46% above the fit, scattered in n and d -- libgomp's "
-    "residual run-to-run spread after the cap, not a pattern. The n >= 256 tails "
-    "quoted per regime (p05 -4..-8%) include them.",
+    "c3*N/w automorphism term does not scale with n, so at n=64 the fit is off by "
+    "up to 38% under clang (under-predicting at high digit counts, over-predicting "
+    "at two digits) against medians of 2-5.5% at n >= 256. GINX has no such term "
+    "and its n=64 rows sit within 8%, single slow rows aside. Nothing shipped or "
+    "on any front has n < 256.",
+    "AP's tail. A few rows per AP cell sit 13-51% off the fit, scattered in n, "
+    "digit count and refresh base rather than structured -- the same single-slow-row "
+    "spread the other methods show, but wider because an AP gate runs hundreds of "
+    "milliseconds so an 8-gate mean is more exposed to one hiccup. Medians are "
+    "2.3-4.6%, in line with LMKCDEY. Its c1 and per-product c3 trade against each "
+    "other within a cell, so read their sum and do not extrapolate to product "
+    "counts the three refresh bases did not visit.",
+    "single slow rows. Under clang at n >= 256, 4 of 480 GINX and LMKCDEY timings "
+    "at one thread and 9 of 480 at eight are one 8-gate MEAN 19-64% above the fit, "
+    "scattered in n and d: run-to-run spread, not a pattern. Under gcc, three to "
+    "five of 660 at 18-46%.",
 )
 
 
@@ -1836,7 +2070,8 @@ def cost_provenance():
         line += "\n  boxes: " + "; ".join(
             "%s on %s" % (k, bm[k]["box"]) for k in sorted(bm))
     if COST_STALE and r.get("stale", True):
-        line += "\n  STALE: %s" % COST_STALE
+        # a regime may give its own reason; True means the LMKCDEY one above
+        line += "\n  STALE: %s" % (r["stale"] if isinstance(r.get("stale"), str) else COST_STALE)
     return line
 
 
@@ -1877,31 +2112,21 @@ def comparison_caveat(methods):
 
 
 _CELLS_SINGLE_CLANG = {
-    # single/libomp at a0c3f2cd, measured 2026-09-05 as the sole job on the box
-    # (THREADS=1, clang-18, 660 timings, relative fit). Against 1c3e83ec: GINX
-    # within 1% everywhere (its serial path did not change); LMKCDEY c2 within 1%
-    # but c1 down 1.1-3.0 us per n, so gates 0.95-1.00x -- 0c75c2ec skips the
-    # fused region entirely when serial, which removes a per-step region cost that
-    # c1*n was carrying. The 32-bit switching key a default caller now gets at
-    # logQ 37 (9e8045db) is inside that c1 movement and not separable from it.
-    # c3 below the quantum at N=512 (48%/61% sign agreement) and N=1024 w32 (69%),
-    # priced as ZERO there with |c3| < 3.3 / 9.8 / 6.5; resolved at N=1024 w64 and
-    # N=2048. Median residuals: GINX 0.4-2.6%, LMKCDEY 3.2-5.9%,
-    # with LMKCDEY slightly over-predicted at d >= 5 (n >= 256: +2.6..+5.6% against
-    # -1.6..+0.7% at d <= 4) -- a mild sub-linearity in digits at 1 thread, not a
-    # kink. Worst rows are n=64 (the documented unrepresented corner).
-    ("GINX",     512, 32): (-107.9, 9.383, 3.3934, None),
-    ("GINX",     512, 64): (-17.8, 18.795, 11.6636, None),
-    ("GINX",    1024, 32): (4.3, 19.031, 6.4850, None),
-    ("GINX",    1024, 64): (11.4, 40.799, 23.4264, None),
-    ("GINX",    2048, 32): (221.1, 40.129, 12.7717, None),
-    ("GINX",    2048, 64): (188.9, 87.361, 47.4894, None),
-    ("LMKCDEY",  512, 32): (558.3, 6.490, 3.9655, 0.000),
-    ("LMKCDEY",  512, 64): (1347.8, 9.984, 11.2039, 0.000),
-    ("LMKCDEY", 1024, 32): (2292.0, 12.153, 8.1780, 0.000),
-    ("LMKCDEY", 1024, 64): (3776.1, 18.604, 23.7656, 16.276),
-    ("LMKCDEY", 2048, 32): (3079.8, 18.187, 18.2502, 29.297),
-    ("LMKCDEY", 2048, 64): (1221.5, 21.093, 53.4367, 103.760),
+    # Measured 2026-12-09 at OpenFHE cb8bdcb6, clang-18 (libomp), 1 thread, turbo
+    # off, sole job on the box; relative fit. 660 timings. Median residual per
+    # cell: GINX 0.2-2.7%, LMKCDEY 3.1-5.5%.
+    ("GINX",     512, 32): (-114.6, 9.408, 3.3923, None),
+    ("GINX",     512, 64): (-44.5, 15.445, 9.6486, None),
+    ("GINX",    1024, 32): (-5.4, 19.221, 6.4805, None),
+    ("GINX",    1024, 64): (5.5, 33.839, 19.2918, None),
+    ("GINX",    2048, 32): (228.2, 40.200, 12.8065, None),
+    ("GINX",    2048, 64): (298.3, 72.918, 39.2247, None),
+    ("LMKCDEY",  512, 32): (560.8, 6.604, 3.9523, 0.000),
+    ("LMKCDEY",  512, 64): (1161.6, 9.890, 9.7877, 0.000),
+    ("LMKCDEY", 1024, 32): (1350.9, 12.233, 8.2665, 8.952),
+    ("LMKCDEY", 1024, 64): (3087.1, 18.712, 20.7468, 18.717),
+    ("LMKCDEY", 2048, 32): (2586.5, 18.457, 18.3341, 31.738),
+    ("LMKCDEY", 2048, 64): (4420.0, 24.542, 46.6821, 80.160),
 }
 
 _CELLS_MULTI_GCC = {
@@ -1957,66 +2182,34 @@ _CELLS_SINGLE_GCC = {
 }
 
 _CELLS_MULTI_CLANG = {
-    # AP at 238153db, measured 2026-09-07 as the sole job on the box (THREADS=8,
-    # clang-18, 563 timings over 6 cells, relative fit, refresh bases 2/8/64).
-    # The FOURTH coefficient here is NOT LMKCDEY's automorphism term: for AP it is
-    # the fixed cost of one external product, against a feature of n*products
-    # (dse_model.ap_products_per_gate). GINX and LMKCDEY do a constant number of
-    # products per coefficient so that cost is proportional to n and c1 absorbs
-    # it; AP is the first method where the count moves independently of the gadget
-    # and the two separate. Fitting without it left a residual running -45% at
-    # digitsG 2 to +20% at 27; with it the medians are 1.6-4.5%.
-    #
-    # BOUNDED at zero on c1, c2 and c3. Within one refresh base n*products is
-    # proportional to n, so c1 and c3 separate only ACROSS bases and three is
-    # thin: unconstrained, N=2048/w32 returned c1 = -0.84, a gate time falling
-    # with the lattice dimension. At that cell the bound pins c1 to 0.0 and c3
-    # carries the whole n dependence, which reproduces the cell's own 90 timings
-    # to a 3.8% median but should not be extrapolated to product counts the arm
-    # did not visit. More bases would separate them.
-    #
-    # Measured 2026-09-12, sole job on the box, relative fit.
-    # Box:       Intel(R) Core(TM) i7-9700 CPU @ 3.00GHz
-    #            1 socket(s) x 8 core(s) x 1 thread(s), 1 NUMA node(s), 8 online
-    # OpenFHE:   94229558d45111bffe0d26577529a282924f9f59
-    # Runtime:   Ubuntu clang version 18.1.3 (1ubuntu1) (libomp)
-    # Threads:   8 (multi regime), 1 (single regime)
-    # Binding:   cpus 0-7, one per physical core, single NUMA node
-    # Methods:   AP, GINX and LMKCDEY
-    # Rows:      441 of 446 timings (5 OOMed at n=2048 with a coarse base) over the stages in recal-n4096/
-    # Residuals, multi:  GINX median 1.7-2.3%, worst 7.4% over 2 cell(s); AP median 2.2-2.9%, worst 17.3% over 2 cell(s); LMKCDEY median 6.1-6.3%, worst 64.7% over 2 cell(s)
-    # Residuals, single: stage not run
-    # N=4096 ONLY -- these six cells extend the table upward; every other cell
-    # here is N <= 2048. LMKCDEY's median residual is 6.1-6.3% against 1.7-2.9%
-    # for GINX and AP, and it is STRUCTURE, not scatter: the n x d interaction
-    # runs +12% at (n=64, d=2) to -45% at (n=64, d=27). It is confined to the
-    # n=64 corner this grid has always under-represented; at n >= 512 the rows
-    # sit within +-6%, and at the n ~ 1300 the STD256Q arity-4 cells want,
-    # within +-4%. Do not read these cells at small n.
-    ("AP",       512, 32): (-262.3, 2.147, 0.9273, 11.878),
-    ("AP",       512, 64): (-60.8, 3.043, 2.8425, 16.045),
-    ("AP",      1024, 32): (-229.1, 1.234, 1.5641, 17.558),
-    ("AP",      1024, 64): (-123.2, 1.893, 5.3152, 28.125),
-    ("AP",      2048, 32): (-434.1, 0.000, 2.7880, 28.901),
-    ("AP",      2048, 64): (-353.1, 1.947, 10.2781, 53.973),
-    ("AP",      4096, 32): (-258.7, 0.000, 4.3156, 53.769),
-    ("AP",      4096, 64): (-648.1, 0.000, 19.9036, 108.239),
-    ("GINX",     512, 32): (-65.8, 14.617, 0.9207, None),
-    ("GINX",     512, 64): (-53.6, 22.103, 2.8076, None),
-    ("GINX",    1024, 32): (-34.2, 21.638, 1.6432, None),
-    ("GINX",    1024, 64): (-10.9, 36.433, 5.3839, None),
-    ("GINX",    2048, 32): (109.8, 35.249, 3.0881, None),
-    ("GINX",    2048, 64): (146.0, 66.206, 10.5874, None),
-    ("GINX",    4096, 32): (157.3, 64.458, 5.8073, None),
-    ("GINX",    4096, 64): (353.6, 126.529, 20.8921, None),
-    ("LMKCDEY",  512, 32): (188.6, 16.959, 1.3362, 6.510),
-    ("LMKCDEY",  512, 64): (1187.5, 22.134, 4.0104, 0.000),
-    ("LMKCDEY", 1024, 32): (1981.9, 24.667, 2.3407, 0.000),
-    ("LMKCDEY", 1024, 64): (3102.1, 36.361, 7.7425, 13.021),
-    ("LMKCDEY", 2048, 32): (3015.4, 37.379, 4.7696, 20.345),
-    ("LMKCDEY", 2048, 64): (5750.6, 58.154, 16.5418, 58.187),
-    ("LMKCDEY", 4096, 32): (9960.0, 63.338, 8.4873, 47.607),
-    ("LMKCDEY", 4096, 64): (18632.5, 108.487, 33.5770, 130.615),
+    # Measured 2026-12-09 at OpenFHE cb8bdcb6, clang-18 (libomp), 8 threads pinned
+    # to cpus 0-7, turbo off, sole job on the box; relative fit. 1668 timings, 445
+    # of them at N = 4096. Median residual per cell: GINX 1.8-3.3%, AP 2.3-4.6%,
+    # LMKCDEY 3.1-6.5%.
+    ("AP",       512, 32): (-195.7, 0.990, 0.9180, 12.250),
+    ("AP",       512, 64): (-225.0, 3.933, 2.4435, 16.108),
+    ("AP",      1024, 32): (-305.3, 0.171, 1.6074, 18.378),
+    ("AP",      1024, 64): (-34.7, 0.715, 4.4492, 28.686),
+    ("AP",      2048, 32): (-487.6, 3.502, 2.7805, 28.766),
+    ("AP",      2048, 64): (-252.4, 0.363, 8.5058, 52.737),
+    ("GINX",     512, 32): (-68.9, 14.972, 0.9504, None),
+    ("GINX",     512, 64): (-127.6, 22.160, 2.3193, None),
+    ("GINX",    1024, 32): (0.6, 21.616, 1.6567, None),
+    ("GINX",    1024, 64): (120.6, 34.654, 4.4443, None),
+    ("GINX",    2048, 32): (-47.0, 37.206, 3.0650, None),
+    ("GINX",    2048, 64): (-73.3, 64.359, 8.6578, None),
+    ("LMKCDEY",  512, 32): (531.4, 16.194, 1.4217, 0.000),
+    ("LMKCDEY",  512, 64): (1060.7, 22.999, 3.2402, 0.000),
+    ("LMKCDEY", 1024, 32): (740.5, 25.058, 2.3711, 11.393),
+    ("LMKCDEY", 1024, 64): (2502.5, 37.580, 6.3787, 14.648),
+    ("LMKCDEY", 2048, 32): (2160.7, 36.904, 4.8084, 24.821),
+    ("LMKCDEY", 2048, 64): (5584.3, 62.881, 13.2179, 54.118),
+    ("AP",      4096, 32): (-757.1, 7.583, 4.4882, 53.073),
+    ("AP",      4096, 64): (-421.5, 3.972, 16.1890, 99.657),
+    ("GINX",    4096, 32): (86.8, 64.342, 6.0805, None),
+    ("GINX",    4096, 64): (-35.4, 118.132, 16.9255, None),
+    ("LMKCDEY", 4096, 32): (8530.5, 62.813, 8.8577, 51.270),
+    ("LMKCDEY", 4096, 64): (18448.6, 105.792, 27.4482, 113.525),
 }
 
 
@@ -2049,35 +2242,32 @@ _CELLS_MULTI_CLANG = {
 # is left to a person: apply_cells.py --update-regime writes these records.
 COST_REGIMES = {
     ("multi", "libomp"): dict(
-        threads=8, compiler="clang-18 (libomp)", pin=PIN_161,
-        # The cells are MEASURED at the commits in by_method and CARRIED to
-        # `pin`: everything between is key layout, key generation, guards,
-        # serialization or outside BinFHE, and gate time was measured across
-        # each move on this box. A carry is stated rather than assumed, because
-        # the alternative -- a regime whose pin silently means "measured here"
-        # -- is how a scheduling commit gets carried by accident.
-        carried_why="c4180d75 and 94229558 change key layout only, gate times "
-                    "measured unchanged at 1 and 8 threads; 94229558 -> 12858277 "
-                    "leaves the accumulator and key-switch loops unchanged (two "
-                    "per-gate guards, a keygen fold, serialization, the table "
-                    "itself); 12858277 -> v1.6.1 is formatting, documentation "
-                    "and #1348, loop bodies unchanged; gate-time A/B on this box "
-                    "for both moves in COST_PIN_CONTAINS",
-        # GINX verified at 41709fbc by the 90-row GINX maps control (+0.4..+0.8%);
-        # LMKCDEY's 530 include 90 two-base map rows.
+        threads=8, compiler="clang-18 (libomp)", pin=PIN_162,
+        carried_why="cb8bdcb6 -> v1.6.2 changes the parameter table, the custom-logQ "
+                    "constants, the functional bootstraps, four "
+                    "prime-search helpers and adds one modulus switch per gate "
+                    "input (q above 2N); the accumulator and key-switch loops and "
+                    "the NTT kernels are untouched; gate-time A/B on this box in "
+                    "COST_PIN_CONTAINS",
         by_method={
-            "GINX":    dict(pin=PIN_2381, on=MEASURED_2381, points=330, box=COST_BOX),
-            "AP":      dict(pin=PIN_2381, on="2026-09-07",  points=563, box=COST_BOX),
-            "LMKCDEY": dict(pin=PIN_4170, on=MEASURED_4170, points=530, box=COST_BOX),
+            "AP":      dict(pin=PIN_CB8B, on=MEASURED_CB8B, points=709, box=COST_BOX),
+            "GINX":    dict(pin=PIN_CB8B, on=MEASURED_CB8B, points=319, box=COST_BOX),
+            "LMKCDEY": dict(pin=PIN_CB8B, on=MEASURED_CB8B, points=320, box=COST_BOX),
         },
         cells=_CELLS_MULTI_CLANG,
         map_width_share=LMKCDEY_MAP_WIDTH_SHARE,
         stale=False),
     ("single", "libomp"): dict(
-        threads=1, compiler="clang-18 (libomp)", pin=PIN_A0C3,
+        threads=1, compiler="clang-18 (libomp)", pin=PIN_162,
+        carried_why="cb8bdcb6 -> v1.6.2 changes the parameter table, the custom-logQ "
+                    "constants, the functional bootstraps, four "
+                    "prime-search helpers and adds one modulus switch per gate "
+                    "input (q above 2N); the accumulator and key-switch loops and "
+                    "the NTT kernels are untouched; gate-time A/B on this box in "
+                    "COST_PIN_CONTAINS",
         by_method={
-            "GINX":    dict(pin=PIN_A0C3, on=MEASURED_A0C3, points=220, box=COST_BOX),
-            "LMKCDEY": dict(pin=PIN_A0C3, on=MEASURED_A0C3, points=440, box=COST_BOX),
+            "GINX":    dict(pin=PIN_CB8B, on=MEASURED_CB8B, points=220, box=COST_BOX),
+            "LMKCDEY": dict(pin=PIN_CB8B, on=MEASURED_CB8B, points=220, box=COST_BOX),
         },
         cells=_CELLS_SINGLE_CLANG,
         map_width_share=0.0,      # one thread: no team, nothing idles
@@ -2090,7 +2280,7 @@ COST_REGIMES = {
         },
         cells=_CELLS_MULTI_GCC,
         map_width_share=None,     # not measured under gcc; priced 0 and flagged
-        stale=True),
+        stale=COST_STALE + "; and " + GCC_W64_STALE),
     ("single", "libgomp"): dict(
         threads=1, compiler="gcc-14 (libgomp)", pin=PIN_A0C3,
         by_method={
@@ -2099,7 +2289,7 @@ COST_REGIMES = {
         },
         cells=_CELLS_SINGLE_GCC,
         map_width_share=0.0,
-        stale=False),
+        stale=GCC_W64_STALE),
 }
 
 
@@ -2240,6 +2430,8 @@ def gate_us(gadget_map, log_q_big, N, method="GINX", word_size=32, autokeys=10,
         return None
     c0, c1, c2, c3 = GATE_COST[key]
     n = sum(gadget_map.values())
+    if q is not None:
+        q = acc_modulus(q, N)
     us = c0 + c1 * n + c2 * gate_work(gadget_map, log_q_big, method=method,
                                       base_r=base_r, q=q)
     if method == "AP":

@@ -58,7 +58,7 @@ est estimator sage -python scripts/paramsestimator/dse.py doctor
 
 # 2. search. --security estimator uses the priced lattice-estimator boundaries in
 #    dse_security_cache.json; --security table uses paramstable's interpolated
-#    rows, which are faster and disagree with the estimator by -4 to +16 bits.
+#    rows, which are faster and are not the estimator's answer (security.md).
 est estimator sage -python scripts/paramsestimator/dse.py search \
     --level STD128 --target -64 --security estimator --tolerance 1 \
     --save picks.json
@@ -104,10 +104,11 @@ prices, since it improves noise and gate time together. The front is held
 incrementally because a batch front over every survivor does not fit in memory
 (56 million on one STD128 search).
 
-- `--security estimator` reads certified boundaries from the cache; a
-  candidate whose dimension is unpriced is refused, not assumed fine.
-  `--tolerance 1` admits a level that certifies one bit below nominal, which
-  is what the shipped sets themselves need ([security.md](security.md#tolerance)).
+- `--security estimator` reads certified boundaries from the cache, under the
+  security model in force (`conservative` unless `ESTIMATOR_SECURITY_MODEL`
+  says otherwise); a candidate the cache cannot decide is refused, not assumed
+  fine. `--tolerance 1` admits a level that certifies one bit below nominal
+  ([security.md](security.md#tolerance)).
 - `--multi-base` sweeps two-base gadget maps in the grid itself instead of
   refining the frontier: 28x the enumeration for the same picks on every cell
   checked, kept for that check. A two-base map is how a candidate spends part
@@ -120,37 +121,69 @@ incrementally because a batch front over every survivor does not fit in memory
 - `--explain` prints a line per pruned candidate with the gate that refused it.
 - `--save` writes the whole front, plus the policy pick, for `plan`.
 
-An illustrative run at STD128 (a `--multi-base` target search at -64, with the
-boundary dimensions priced into the cache, on the cells of an earlier pin):
+A run at STD128 under the default security model (target -64, tolerance 1, on
+the pinned commit's cells):
 
 ```
-grid: 359759900 candidates enumerated
+security: estimator, model conservative, tolerance 1
+grid: 10565240 candidates enumerated
 pruned in closed form, by reason:
-  keyswitch saturated          56909350
-  predicted saturated          20782031
-  security (estimator)         132922300
-  security (unpriced)          33720240
-  below target                 29482428
-  SURVIVED                     85943551
+  keyswitch saturated           1255568
+  predicted saturated            386748
+  security (estimator)          5354360
+  security (unpriced)            966120
+  below target                   715905
+  SURVIVED                      1886539
 
-predicted Pareto frontier over (gate time, key material, margin): 525 of 85943551
+refusals a command would fix:
+  security (unpriced) (966120 candidates)
+      the security cache cannot decide this (dimension, modulus) pair: it is outside what was priced. Extend it (needs Sage):
+      sage -python scripts/paramsestimator/dse_security.py boundary --direct --level STD128 --dist ternary --tolerance 1
+      sage -python scripts/paramsestimator/dse_security.py price --level STD128 --dist ternary --tolerance 1 --dims <ring dimension>
+
+predicted Pareto frontier over (gate time, key material, margin): 1294 of 1886539
   gate us   keyMiB N     n      q     logQ  logqKS bKS  gadget    log2Pf       band  margin  flags
-      16218    565  1024    516  2048    27     14  128 2^7:516       -64.8     2.6    -1.8  g-misaligned margin-unspendable
-      16432    567  1024    516  2048    27     14  128 2^6:65,2^7:451     -65.3     2.7    -1.4  g-misaligned margin-unspendable
-      16505   1153  1024    554  2048    27     15  256 2^7:277,2^9:277     -68.5     3.8     0.7  ks-misaligned g-misaligned margin-unspendable
+      17752    903  1024    570  8192    26     15  256 2^7:499,2^9:71     -69.6     4.1    -2.8  ks-misaligned g-misaligned margin-unspendable
+      17752   1332  1024    570  8192    26     15  512 2^7:499,2^9:71     -69.6     4.1    -2.7  ks-misaligned g-misaligned margin-unspendable
+      17782    904  1024    570  8192    26     15  256 2^7:508,2^9:62     -73.0     4.2     0.2  ks-misaligned g-misaligned margin-unspendable
+      17782   1332  1024    570  8192    26     15  512 2^7:508,2^9:62     -73.0     4.2     0.3  ks-misaligned g-misaligned margin-unspendable
+      17815    621  1024    570  8192    26     15  128 2^7:518,2^9:52     -72.7     4.0     0.2  ks-misaligned g-misaligned margin-unspendable
+      17839    349  1024    570  8192    26     15   64 2^7:525,2^9:45     -72.5     3.9     0.1  ks-misaligned g-misaligned margin-unspendable
+      17842    259  1024    570  8192    26     15   32 2^7:526,2^9:44     -72.3     3.9     0.0  g-misaligned margin-unspendable
       ...
-      16735    254  1024    554  2048    27     15   32 2^7:347,2^9:207     -71.2     3.6     3.6  g-misaligned margin-unspendable
-      ...
-      17415    260  1024    554  2048    27     15   32 2^7:554      -131.1     5.3    61.8  g-misaligned
 
-policy (fastest with margin exceeding its own uncertainty, ties on key size):
-  N=1024 n=554 q=2048 logQ=27 q_KS=2^15 baseKS=256 gadget=2^7:277,2^9:277 word=32
-  predicted sigma 19.086  log2Pf -68.5 +-3.8  margin 0.7 bits over target
-  gate 16505 us   keys 1153 MiB   variance shares acc 69% ks 22% round 8%
-  GATE_COST: 660 timings at OpenFHE 238153db, clang-18 (libomp) (8 threads), multi, single-socket i7-9700, 8 cores, 1 NUMA node (2026-09-05)
+policy (least key within 1% of the fastest whose margin exceeds its own uncertainty):
+  N=1024 n=570 q=8192 logQ=26 q_KS=2^15 baseKS=32 gadget=2^7:526,2^9:44 word=32
+  predicted sigma 72.569  log2Pf -72.3 +-3.9  certifiable -67.9 (quantile penalty 4.4)
+  margin 0.0 bits over target, net of the model band
+  gate 17842 us   keys 259 MiB   variance shares acc 63% ks 36% round 1%
+  GATE_COST: 1348 timings describing OpenFHE f87b626a, clang-18 (libomp) (8 threads), multi, single-socket i7-9700, 8 cores, 1 NUMA node (2026-12-09)
+  measured at: AP cb8bdcb6 (709 timings, 2026-12-09), GINX cb8bdcb6 (319 timings, 2026-12-09), LMKCDEY cb8bdcb6 (320 timings, 2026-12-09)
+  carried to f87b626a: cb8bdcb6 -> v1.6.2 changes the parameter table, the custom-logQ constants, the functional bootstraps, four prime-search helpers and adds one modulus switch per gate input (q above 2N); the accumulator and key-switch loops and the NTT kernels are untouched; gate-time A/B on this box in COST_PIN_CONTAINS
 
-saved 525 frontier candidates to picks.json  (feed it to `dse.py plan`)
+  same speed, better failure probability (within 2.0% of the pick's gate time):
+    log2Pf -110.2 against the pick's -72.3 (33.6 bits more margin), gate +0.84%, keys 1334 MiB (+414%)
+    n=570 q=8192 logQ=26 q_KS=2^15 baseKS=512 gadget=2^6:1,2^7:569
+
+saved 1294 frontier candidates to picks.json  (feed it to `dse.py plan`)
 ```
+
+The pick is the seventh row, not the first: it is 0.5 percent slower than the
+fastest and holds 259 MiB of keys against 903. It is not the library's STD128
+row. The library keeps STD128 at q = 2048 with map `2^7:534,2^9:36`, the pick
+of the same search with q held at 2N, because the table step times every new
+pick against the row the library ships, on this machine, and replaces the row
+only when the pick is at least 2 percent faster: this q = 8N candidate measured
+18 000 µs against 17 369 for the shipped row, 3.6 percent slower, where the
+model had them 0.1 percent apart. A two-input GINX gate gains nothing from the
+finer rounding at q = 8N and pays the extra modulus switch; the three- and
+four-input sets are where q = 8N wins ([noise-model.md](noise-model.md#inputs-above-2n)).
+The same command under `ESTIMATOR_SECURITY_MODEL=standard` with
+`--key-tie-band 0` picks n = 554, logQ = 27, q = 8N, `baseKS` 512 with map
+`2^7:286,2^9:268` at 16 595 µs and 1288 MiB: the q = 8N counterpart of the
+STD128 row `v1.6.1` ships (n = 554, logQ = 27, q = 2N, `2^7:303,2^9:251`).
+With the tie-break left on it picks `baseKS` 32 with map `2^7:331,2^9:223`,
+16 744 µs and 247 MiB.
 
 ### Reading the frontier table
 
@@ -158,7 +191,7 @@ saved 525 frontier candidates to picks.json  (feed it to `dse.py plan`)
   provenance line closes every report. **keyMiB** is bootstrapping key plus
   switching key, resident.
 - **gadget** is the per-coefficient gadget map, `base:count`. A single-base set
-  is `2^7:554`; the two-base rows spend margin.
+  is `2^7:570`; the two-base rows spend margin.
 - **log2Pf** is the predicted failure probability for a two-input gate at this
   ciphertext modulus; **band** is its one-sigma model uncertainty, propagated
   through the candidate's own variance shares, so it differs per row.
@@ -167,7 +200,9 @@ saved 525 frontier candidates to picks.json  (feed it to `dse.py plan`)
   ([verification.md](verification.md#the-search-must-select-on-the-same-statistic)):
   how many bits the candidate clears the target by after its own uncertainty is
   charged. Negative means the model cannot promise it. The `search` policy pick
-  is the fastest row with positive margin; `table` applies the key cap on top
+  is the row with the least key material among those within 1 percent of the
+  fastest with positive margin (`--key-tie-band`); `table` applies the key cap
+  on top
   ([methodology.md](methodology.md#key-material-is-free-up-to-a-cap-and-priced-beyond-it)).
 - **flags.** `g-misaligned` and `ks-misaligned` say the gadget or key-switch
   decomposition does not fill its top digit, so a rounding bias term applies
@@ -189,10 +224,10 @@ distinction, with the command:
 
 ```
 refusals a command would fix:
-  security (unpriced) (244992 candidates)
-      this dimension was never priced against the lattice estimator. Price it (needs Sage):
-      sage -python scripts/paramsestimator/dse_security.py price --level STD192 --dist ternary --tolerance 1
-      sage -python scripts/paramsestimator/dse_security.py boundary --level STD192 --dist ternary --tolerance 1
+  security (unpriced) (244440 candidates)
+      the security cache cannot decide this (dimension, modulus) pair: it is outside what was priced. Extend it (needs Sage):
+      sage -python scripts/paramsestimator/dse_security.py boundary --direct --level STD256 --dist ternary --tolerance 1
+      sage -python scripts/paramsestimator/dse_security.py price --level STD256 --dist ternary --tolerance 1 --dims <ring dimension>
 ```
 
 `table` prints the same thing per empty cell, grouped, so a sweep tells you in
@@ -201,22 +236,22 @@ insecurity says so instead, since there is nothing to run.
 
 ### Same speed, better failure probability
 
-The policy takes the fastest row whose margin clears its own band, and gate time
-is quantised by the cost model, so a row costing the same within the model's own
-error may sit many bits safer. The report names it when one exists:
+The policy ranks rows whose margin clears their own band on gate time, and gate
+time is quantised by the cost model, so a row costing the same within the
+model's own error may sit many bits safer. The report names it when one exists:
 
 ```
   same speed, better failure probability (within 2.0% of the pick's gate time):
-    log2Pf -80.2 against the pick's -68.5 (11.3 bits more margin), gate +1.39%, keys 1155 MiB (+0%)
-    n=554 q=2048 logQ=27 q_KS=2^15 baseKS=256 gadget=2^7:347,2^9:207
+    log2Pf -103.5 against the pick's -72.4 (27.7 bits more margin), gate +0.69%, keys 1334 MiB (+413%)
+    n=570 q=2048 logQ=26 q_KS=2^15 baseKS=512 gadget=2^6:1,2^7:569
 ```
 
-Eleven bits of margin for 1.4 percent of gate time and no extra key material.
-The window is 2 percent because that is smaller than the cost model's own
-out-of-sample error, so a difference inside it is not one anybody can measure --
-which makes the margin difference free. Nothing about "fastest" implies
-preferring the riskier of two indistinguishable configurations, and the front
-already holds both.
+Twenty-eight bits of margin for 0.7 percent of gate time; the key column is
+what it costs, five times the pick's, and it is printed beside it. The window is 2 percent because that is
+smaller than the cost model's own out-of-sample error, so a difference inside
+it is not one anybody can measure. Nothing about "fastest" implies preferring
+the riskier of two indistinguishable configurations, and the front already
+holds both.
 
 ### Frontier, beats, and target search
 
@@ -229,9 +264,9 @@ Three different questions, three tools:
   configurations that beat a *shipped* set on gate time while being **no worse
   than that set on failure probability**, both sides banded. "Shipped" means the
   row in the library's table the image carries; at the current pin that table is
-  this tool's re-selected output, so point `BINFHECONTEXT_SRC` at
+  this tool's own output, so point `BINFHECONTEXT_SRC` at
   `fixtures/binfhecontext-238153db.cpp` to compare against the table the library
-  shipped before it.
+  shipped before any re-selection.
 
   Read that criterion carefully, because it is stricter than a target and
   deliberately so. `beats` does **not** ask whether a candidate meets a target
@@ -242,8 +277,12 @@ Three different questions, three tools:
   bits. That is the right default for "should we replace this row", and the
   wrong tool for "what does my failure budget buy". Use `search --target` or
   `table` for the latter. Tolerance is per level, set to the minimum at which the
-  shipped set itself certifies. An illustrative run against the pre-re-selection
-  table, multi/libomp regime, on the cells of an earlier pin:
+  shipped set itself certifies under the security model in force. A table
+  selected under `standard` does not certify under `conservative`; the tool
+  says so and compares at tolerance 1, and `ESTIMATOR_SECURITY_MODEL=standard`
+  gives the like-for-like comparison ([security.md](security.md#which-attacks-are-priced)).
+  An illustrative run against the pre-re-selection table, multi/libomp regime,
+  under `standard`, on the cells of an earlier pin:
 
   ```
   STD128 shipped: gate 17582 us, keys 261 MiB, log2Pf -130.9   (tol=1, w32)
@@ -322,7 +361,7 @@ a `# label:` line so the per-key rows can be regrouped by candidate.
   `dse_verify.resolving_keys` would need to resolve the per-key scatter at
   that sample count; fewer keys still bound the pooled sigma, they just cannot
   separate scatter from sampling ([verification.md](verification.md#sizing-a-run)).
-- Labels are `pick0_n554_lq27` for a policy pick and `cand0_n554_lq27` under
+- Labels are `pick0_n570_lq26` for a policy pick and `cand0_n570_lq26` under
   `--all` or `--model-limited`; two rows with the same label would be merged by
   `decide`, so the plan checks they are distinct.
 
@@ -332,10 +371,11 @@ a `# label:` line so the per-key rows can be regrouped by candidate.
 #
 # 12 keys x 1250 gates each. dse_verify.resolving_keys says 75 keys are
 # needed at this sample count to RESOLVE the per-key scatter; ...
-# label: pick0_n554_lq27
-#   decision distance 1.17 bands: predicted log2Pf -68.5, band 3.8, gate 16505 us, map 128:277,512:277
-build/bin/boolean_noise_estimate_script -n 554 -q 2048 -N 1024 -Q 27 -k 32768 -G 128:277,512:277 -b 256 -r 64 -s 3.19 -d 1 -t 2 -I 2 -i 1250 -K 1 -Z
-build/bin/boolean_noise_estimate_script -n 554 ... -K 1 -Z      (x 12)
+# label: pick0_n570_lq26
+# key_mib: 260
+#   decision distance 1.09 bands: predicted log2Pf -72.4, band 3.6, gate 17868 us, map 128:534,512:36
+build/bin/boolean_noise_estimate_script -n 570 -q 2048 -N 1024 -Q 26 -k 32768 -G 128:534,512:36 -b 32 -r 64 -s 3.19 -d 1 -t 2 -I 2 -i 1250 -K 1 -Z
+build/bin/boolean_noise_estimate_script -n 570 ... -K 1 -Z      (x 12)
 ```
 
 Check a generated plan before launching it: `-s` must be the input noise
@@ -405,8 +445,22 @@ model-limited, undecidable by construction. Leave it at 0 for a measured plan. W
 assumes it at the measured bound (1.38 percent of sigma) and the report says
 so. The statistics are in [verification.md](verification.md).
 
-Verdicts from twelve keys of 1250 gates on the STD128 front above, at OpenFHE
-`238153db`:
+The pick above, twelve keys of 1250 gates:
+
+```
+candidate              keys  mean      spread*   certified +-unc     margin   verdict
+(* spread is DECONVOLVED: the harness's own sampling error removed)
+pick0_n570_lq26        12    -72.11    1.96      -69.60   0.80      5.60     PASS
+    SAMPLING-LIMITED: observed spread 1.99 bits, of which 2.84 is the
+    harness's own sampling error, so the per-key scatter is not visible;
+    the certified quantile assumes it at the measured bound (1.4% of sigma, 1.96 bits).
+    at 1250 gates/key this needs K=75 (has 12). Cheaper in total gates: 6312 gates/key with K=10 (63120 vs 93750 gates).
+
+  correctness: 0 wrong answer(s) over 12 measured key(s)
+```
+
+The other verdicts, from twelve keys of 1250 gates on four rows of an STD128
+front searched under `standard` at OpenFHE `238153db`:
 
 | row | map | bKS | gate | keys | predicted | certified (90th-pct key) | verdict |
 |---|---|---|---|---|---|---|---|
@@ -442,14 +496,14 @@ measurement produces) are scored as candidates, pooled per label:
 
 ```
 MEASURED candidates, this run (model against measurement):
-  label                  method  N      n      measured  predicted err      fails
-  pick0_n554_lq27        GINX    1024   554    13.190    13.642      +3.43% 0
+  label                  method  sk   N      n      measured  predicted err      fails
+  pick0_n570_lq26        GINX    T    1024   570    18.340    18.536      +1.07% 0
 
-  predicted/measured sigma over 1 scored candidate: median 1.034
+  predicted/measured sigma over 1 scored candidate: median 1.011  min 1.011  max 1.011
 ```
 
-That row is from four keys of 100 gates, where sampling alone is about 3.5
-percent, so read the error against the sample count. Rows at the wrap ceiling
+That row is from twelve keys of 1250 gates; at four keys of 100 gates sampling
+alone is about 3.5 percent, so read the error against the sample count. Rows at the wrap ceiling
 or outside the model's domain are printed with a note and left out of the
 summary, for the same reasons the fitter excludes them.
 
@@ -478,26 +532,78 @@ est estimator sage -python scripts/paramsestimator/dse.py table finish \
 Write `--targets` with an equals sign: a bare `-64,-128` is not a plain negative
 number, so argparse reads it as an option.
 
-`plan` searches every cell, selects under the key cap
+`plan` searches every cell, selects under the key cap and the 1 percent key
+tie-break
 ([methodology.md](methodology.md#key-material-is-free-up-to-a-cap-and-priced-beyond-it)),
 reports each one, and writes **one** measurement plan plus a manifest that
-records every selection rule in force (the quantile budget, the map refinement,
-the cap levels, rate and rule, the key layout). `finish` reads the log back,
+records every selection rule in force (the security model, the quantile
+budget, the map refinement, the cap levels, rate and rule, the key layout).
+`finish` reads the log back,
 certifies each cell on the per-key quantile, and emits a pastable parameter row
 and a suggested enum label:
 
 ```
-set                      predicted certifiable    pooled certified  suggested  verdict  gate us
-STD128                       -72.6       -68.1     -68.3     -64.9      2^-64     PASS  16594
+set                      predicted certifiable    pooled certified   +-unc  suggested  verdict  gate us
+STD128                       -72.4       -68.0     -73.2     -70.7    3.58      2^-67     PASS  17868
 
-{ STD128,  {  27, 2048,  554, 2048,  32768, 256,  128, 64, 10, UNIFORM_TERNARY, 3.19, {{128, 304}, {512, 250}} } },
-    STD128,                // STD128 : 2^(-64)
+{ STD128,                {   26,  2048,   570,  2048,   32768,  32,      128,  64,  10, UNIFORM_TERNARY, 3.19, {{128, 534}, {512, 36}} } },
+    STD128,                // STD128 : 2^(-67)
 ```
 
 `repick` re-selects every cell of an existing table from its stored frontier
-under the current model and policy, in about two minutes, and writes a manifest
+under the current model and policy, in about thirteen minutes, and writes a manifest
 marked `repicked_from` and a plan; a fresh `plan` remains the ground truth
 ([methodology.md](methodology.md#refine-the-frontier-dont-enumerate-the-refinement)).
+It refuses a table that was searched under a different security model, whose
+stored rows were never checked against the one in force.
+
+Two options make a `repick` cheaper than starting over. `--log OLD.log` carries
+the records of every cell whose pick did not change into `T2/carried.log` and
+plans only the keys still missing; `finish` reads the carried records with the
+new log, and ignores any record whose parameters are not the pick's. `--merge
+DIR` offers each cell the stored frontier of the same cell in another table.
+
+A cell that `finish` leaves at `MORE KEYS` first gets more keys: append the same
+plan lines for that cell, run them, and hand `finish` both logs, since every
+line is an independent key. A cell that stays short at 16 keys sits too close
+to its target for more keys to settle it, and is re-selected with more margin
+while every other cell keeps its pick and its records:
+
+```
+est estimator sage -python scripts/paramsestimator/dse.py table repick \
+    --dir table --only STD128_3_LMKCDEY --extra-margin STD128_3_LMKCDEY=1.5 \
+    --log table/plan.log --log table/topup.log --out-dir table2
+```
+
+`--extra-margin CELL=BITS` selects that cell against a target stricter by
+`BITS`; the cell's own target, and the one `finish` judges it on, do not move.
+Size it from how far the pessimistic end of the certified interval stood from
+the target, plus about a bit.
+
+That is how ring dimension 4096 enters a table. It is outside the range the
+noise model was measured over, so a search does not offer it:
+
+```
+est estimator sage -python scripts/paramsestimator/dse.py table plan \
+    --levels all --methods all --inputs all --targets=-64,-128 \
+    --security estimator --tolerance 1 --jobs 8 \
+    --extrapolate-n 4096 --extrapolate-only --out-dir table4096
+est estimator sage -python scripts/paramsestimator/dse.py table repick \
+    --dir table --merge table4096 --out-dir table2
+```
+
+The first command searches that dimension alone; the second joins the two
+frontiers cell by cell. A 4096 set is taken only where its gate time is below
+that of the cell's pick at 2048 or below, or where the cell has no such pick;
+smaller keys alone do not earn it the cell.
+That comparison is on predicted gate time, which resolves about ten percent
+([cost-model.md](cost-model.md#the-form)). A 4096 pick that wins by less is
+worth timing against the 2048 one before either is measured for noise:
+`build/bin/boolean_estimate_time` with the flags of the two plan lines, less
+`-I -i -K -Z`, interleaved. `repick --only CELL` without `--merge` re-selects
+the cell at 2048 or below.
+Such a pick is marked `n_extrapolated`: the model's prediction there is an
+extrapolation, and the set stands on its measurement.
 
 Four things worth knowing:
 

@@ -214,7 +214,7 @@ def key_cap_spec_text(caps):
 
 
 def _select(front, name, max_key_mib, key_cap_mult, key_cap_gib=None, key_cap_lambda=None,
-            method=None, key_cap_hard=False):
+            method=None, key_cap_hard=False, key_tie_band=None):
     """Apply the global ceiling, then the key-cap policy. -> (pick, info)
 
     Two ways to set the cap. `key_cap_gib` is an ABSOLUTE threshold -- the level
@@ -226,10 +226,12 @@ def _select(front, name, max_key_mib, key_cap_mult, key_cap_gib=None, key_cap_la
     library shipped. Absolute wins where both are given.
     """
     import dse_enumerate as e
+    import dse_model as m
     cap_g = max_key_mib * (1 << 20) if max_key_mib else 0
     pickable = [f for f in front if not cap_g or f['key_bytes'] <= cap_g]
     if key_cap_lambda is None:
         key_cap_lambda = e.KEY_CAP_LAMBDA
+    band = e.KEY_TIE_BAND if key_tie_band is None else key_tie_band
     info = dict(key_cap_mib=None, key_cap_ref=None, over_cap=False, key_cap_lambda=None,
                 key_cap_rule=None)
     if not pickable:
@@ -240,15 +242,29 @@ def _select(front, name, max_key_mib, key_cap_mult, key_cap_gib=None, key_cap_la
         cap, ref = gib * (1 << 30), 'absolute'
     elif key_cap_mult:
         cap, ref = key_cap_for(name, shipped_key_refs(), key_cap_mult)
+    def policy(rows):
+        if not rows:
+            return None, False
+        if cap:
+            return e.key_cap_policy(rows, cap, key_cap_lambda, hard=key_cap_hard,
+                                    tie_band=band)
+        return e.default_policy(rows, band), False
+
+    pick, over = policy(pickable)
+    # An extrapolated ring dimension wins only where it is FASTER than the
+    # cell's pick inside the measured range, not on key size or the tie-break.
+    ext = lambda r: r.get('N') is not None and m.n_is_extrapolated(r['N'])
+    if pick is not None and ext(pick):
+        inside, over_in = policy([f for f in pickable if not ext(f)])
+        if inside is not None and inside['gate_us'] <= pick['gate_us']:
+            pick, over = inside, over_in
     if cap:
-        pick, over = e.key_cap_policy(pickable, cap, key_cap_lambda, hard=key_cap_hard)
         info.update(key_cap_mib=cap / 2 ** 20, key_cap_ref=ref, over_cap=over,
                     key_cap_lambda=key_cap_lambda,
                     key_cap_rule='hard' if key_cap_hard else 'soft')
         if pick is not None:
             pick['over_cap'] = over
-        return pick, info
-    return e.default_policy(pickable), info
+    return pick, info
 
 
 def search_cell(cell, security="estimator", tolerance=1, multi_base=False,
@@ -256,7 +272,8 @@ def search_cell(cell, security="estimator", tolerance=1, multi_base=False,
                 compiler=None, max_key_mib=0, ap_bases=None,
                 refine=True, autokeys_grid=False, boundary=True, key_cap_mult=None,
                 key_cap_gib=None, key_cap_lambda=None, key_cap_hard=False,
-                dropped_ks=(0,), extrapolate_n=None):
+                dropped_ks=(0,), extrapolate_n=None, extrapolate_only=False,
+                key_tie_band=None):
     """Search one cell. Returns a result dict; never raises for an empty cell.
 
     The secret distribution is left unpinned by default, so each method offers
@@ -284,7 +301,8 @@ def search_cell(cell, security="estimator", tolerance=1, multi_base=False,
             grid=grid, word_size=word_size, multi_base=multi_base, limit=limit,
             level=cell['level'], sec_source=security, sec_tolerance=tolerance,
             refine=refine, autokeys_grid=autokeys_grid, boundary=boundary,
-            dropped_ks=dropped_ks, extrapolate_n=extrapolate_n)
+            dropped_ks=dropped_ks, extrapolate_n=extrapolate_n,
+            extrapolate_only=extrapolate_only)
     except Exception as exc:                      # a cell must not kill the table
         return dict(cell, **cap_info, error="%s: %s" % (type(exc).__name__, exc),
                     enumerated=0, survived=0, front=[], pick=None)
@@ -298,7 +316,7 @@ def search_cell(cell, security="estimator", tolerance=1, multi_base=False,
                 if max_key_mib else front)
     pick, cap_info = _select(front, cell['name'], max_key_mib, key_cap_mult,
                              key_cap_gib, key_cap_lambda, method=cell['method'],
-                             key_cap_hard=key_cap_hard)
+                             key_cap_hard=key_cap_hard, key_tie_band=key_tie_band)
     # The dominant refusal is the actionable part of an empty cell: "cost
     # uncalibrated" means measure a regime, "security (unpriced)" means price a
     # curve, and "below target" means no configuration reaches it.
@@ -306,6 +324,13 @@ def search_cell(cell, security="estimator", tolerance=1, multi_base=False,
     return dict(cell, enumerated=total, survived=len(kept), front=front,
                 pick=pick, counts=counts, dominant=worst, error=None,
                 over_key_cap=len(front) - len(pickable))
+
+
+def _tie_band(a):
+    """--key-tie-band is in percent; the policies take a fraction."""
+    import dse_enumerate as e
+    pct = getattr(a, 'key_tie_band', None)
+    return e.KEY_TIE_BAND if pct is None else pct / 100.0
 
 
 def _jsonable(c):
@@ -338,9 +363,15 @@ def plan(a):
               word_size=a.word_size, key_dist=a.key_dist, limit=a.limit,
               threads=a.threads, compiler=a.compiler, max_key_mib=a.max_key_mib,
               ap_bases=(tuple(int(x) for x in a.ap_bases.split(',')) if a.ap_bases else None),
-              extrapolate_n=getattr(a, 'extrapolate_n', None))
+              extrapolate_n=getattr(a, 'extrapolate_n', None),
+              extrapolate_only=bool(getattr(a, 'extrapolate_only', False)),
+              key_tie_band=_tie_band(a))
+    if kw['extrapolate_only'] and not kw['extrapolate_n']:
+        sys.exit("--extrapolate-only needs --extrapolate-n")
     print("%d cells: %d level(s) x %d aritie(s) x %d method(s) x %d target(s)"
           % (len(todo), len(levels), len(ins), len(methods), len(targets)))
+    import dse_security as _sec0
+    print("security: %s, model %s, tolerance %d" % (a.security, _sec0.active_model(), a.tolerance))
     print("searching%s ...\n" % ("" if a.jobs == 1 else " with %d workers" % a.jobs))
 
     if a.jobs > 1:
@@ -393,9 +424,11 @@ def plan(a):
     # log2Pf and the later ones on the certifiable quantile -- and a table whose
     # rows cannot say which rule chose them cannot be compared with one that can.
     import dse_model as _m
+    import dse_security as _sec
     manifest = dict(regime_label="%s/%s" % (a.threads or 'multi', a.compiler or 'clang'),
                     levels=levels, methods=methods, inputs=ins, targets=targets,
                     security=a.security, tolerance=a.tolerance,
+                    security_model=_sec.active_model(),
                     multi_base=a.multi_base, keys=a.keys, samples=a.samples,
                     quantile_budget=True,
                     per_key_log2pf_scatter=_m.PER_KEY_LOG2PF_SCATTER,
@@ -409,11 +442,13 @@ def plan(a):
                     key_cap_mult=a.key_cap_mult, key_cap_gib=parse_key_cap(a.key_cap_gib),
                     key_cap_lambda=a.key_cap_lambda,
                     key_cap_rule='hard' if a.key_cap_hard else 'soft',
+                    key_tie_band=_tie_band(a),
                     dropped_ks=a.dropped_ks,
                     # Recorded because a table containing an extrapolated ring
                     # dimension is a different claim from one that does not, and
                     # the manifest is what a later reader has.
                     extrapolate_n=getattr(a, 'extrapolate_n', None),
+                    extrapolate_only=bool(getattr(a, 'extrapolate_only', False)),
                     key_layout=dict(ksk_top_compact=_m.KSK_TOP_COMPACT,
                                     rk_top_compact=_m.RK_TOP_COMPACT,
                                     ksk_zero_rows_dropped=_m.KSK_ZERO_ROWS_DROPPED),
@@ -455,12 +490,37 @@ def finish(a):
     log = a.log or os.path.join(a.dir, 'plan.log')
     if not os.path.exists(log):
         sys.exit("no measurement log at %s -- run the plan first" % log)
-    groups = v.read_keys(log)
+    logs = [log]
+    carried = os.path.join(a.dir, 'carried.log')
+    if os.path.exists(carried) and os.path.getsize(carried):
+        logs.append(carried)                      # written by `repick --log`
+    # a record that measured something other than the cell's pick (a log from
+    # before a repick, say) is not evidence about the pick
+    want = {c['name']: _record_key(c['pick'], man['samples'])
+            for c in man['cells'] if c['pick']}
+    stale = set()
+
+    def keep(d):
+        w = want.get(d.get('label'))
+        if w and any(f in d and d[f] != x for f, x in w.items()):
+            stale.add(d['label'])
+            return False
+        return True
+    groups = {}
+    for lp in logs:
+        for k, got in v.read_keys(lp, keep=keep).items():
+            groups.setdefault(k, []).extend(got)
+    if stale:
+        print("ignored records of a configuration other than the pick, for %d cell(s): %s\n"
+              % (len(stale), ", ".join(sorted(stale))))
     # A label is a CLAIM about failure probability that ships in OpenFHE's enum
     # comments. Sigma cannot see a gate that decrypted incorrectly, so a cell
     # with wrong answers is excluded from what this emits rather than labelled
     # from its noise distribution alone.
-    fails_by = v.read_failures(log)
+    fails_by = {}
+    for lp in logs:
+        for k, t in v.read_failures(lp, keep=keep).items():
+            fails_by[k] = tuple(x + y for x, y in zip(fails_by.get(k, (0, 0, 0)), t))
     by_name = {c['name']: c for c in man['cells']}
     # Say which selection rule produced these picks. Without this line a reader
     # comparing "predicted" against "certified" on an old table has no way to
@@ -492,11 +552,13 @@ def finish(a):
         p = c['pick']
         gm = {int(b): int(n) for b, n in p['gadget_map']}
         pooled = (sum(s * s for s, _ in keys) / len(keys)) ** 0.5
-        pooled_pf = m.log2_pf(pooled, p['inputs'], p['q'])
+        shift = m.input_shift(p.get('method', 'GINX'), p['n'],
+                              p.get('key_dist') or 'UNIFORM_TERNARY', q=p['q'], N=p['N'])
+        pooled_pf = m.log2_pf(pooled, p['inputs'], p['q'], **shift)
         cert, unc, det = v.certify(keys, p['inputs'], p['q'],
-                                   samples_per_key=man['samples'])
+                                   samples_per_key=man['samples'], **shift)
         verdict, _ = v.decide(keys, p['inputs'], p['q'], c['target'],
-                              samples_per_key=man['samples'], model_band=0.0)
+                              samples_per_key=man['samples'], model_band=0.0, **shift)
         wrong, counted, uncounted = fails_by.get(name, (0, 0, 0))
         if wrong:
             verdict = 'fail'
@@ -668,8 +730,10 @@ def compare(a):
 LPF_TARGET_ORDER = {'GINX': 0, 'LMKCDEY': 1, 'AP': 2}
 
 
-def _write_plan(ppath, ok, n_cells, keys, samples):
+def _write_plan(ppath, ok, n_cells, keys, samples, have=None):
     """ONE plan for every cell that has a pick, in the order a reader wants it.
+    `have` ({name: records already held}) shortens a cell's block; returns the
+    number of runs written.
 
     The label carries the set name, so `finish` can put a measurement back with
     the cell that asked for it without matching on parameters (three rows once
@@ -689,7 +753,12 @@ def _write_plan(ppath, ok, n_cells, keys, samples):
         f.write("# Run under scripts/run-plan.sh, which records the binary's own\n"
                 "# Failures: count as well as sigma. JOBS=<n> runs n keys at once, one\n"
                 "# OpenMP thread each, within a memory budget sized from the key_mib lines.\n")
+        runs = 0
         for r in ok:
+            need = keys - (have or {}).get(r['name'], 0)
+            if need <= 0:
+                continue
+            runs += need
             p = dict(r['pick'])
             if isinstance(p['gadget_map'], list):
                 p['gadget_map'] = {int(b): int(n) for b, n in p['gadget_map']}
@@ -700,8 +769,46 @@ def _write_plan(ppath, ok, n_cells, keys, samples):
                     "  gate %.0f us  keys %.0f MiB\n"
                     % (r['name'], r['target'], p['sigma_total'], p['log2pf'],
                        p['band'], p['gate_us'], p['key_bytes'] / 2 ** 20))
-            for _ in range(keys):
+            for _ in range(need):
                 f.write(v.command(p, samples) + "\n")
+    return runs
+
+
+def _record_key(pick, samples):
+    """The runner-record fields that say WHAT was measured, as the record spells them."""
+    p = _revive(pick)
+    meth = p.get('method', 'GINX')
+    k = dict(inputs=p['inputs'], N=p['N'], n=p['n'], q=p['q'], logQ=p['log_q_big'],
+             qks=p['q_ks'], baseks=p['base_ks'],
+             gmap=",".join("%d:%d" % kv for kv in sorted(p['gadget_map'].items())),
+             baserk=p.get('base_r') or 64, method={'AP': 1, 'GINX': 2, 'LMKCDEY': 3}[meth],
+             keydist=p.get('key_dist') or 'UNIFORM_TERNARY', samples=samples)
+    if meth == 'LMKCDEY':
+        k['autokeys'] = p['autokeys']
+    return {f: str(x) for f, x in k.items()}
+
+
+def _carry(logs, results, keys, samples, uncapped=()):
+    """Records in `logs` that measured a cell's CURRENT pick, at most `keys` each
+    (every one for a cell named in `uncapped`: a kept cell keeps its top-up keys).
+    Matched on the label AND every parameter, so a record of a replaced pick is
+    never carried. -> ({name: count}, lines)"""
+    import dse_verify as v
+    want = {r['name']: _record_key(r['pick'], samples) for r in results if r['pick']}
+    have, lines = {}, []
+    for path in logs:
+        for line in open(path):
+            if not line.startswith('record|'):
+                continue
+            d = dict(v._KV.findall(line))
+            w = want.get(d.get('label'))
+            if (w is None or d.get('sigma') in (None, 'NA')
+                    or (have.get(d['label'], 0) >= keys and d['label'] not in uncapped)
+                    or any(d.get(f) != x for f, x in w.items())):
+                continue
+            have[d['label']] = have.get(d['label'], 0) + 1
+            lines.append(line)
+    return have, lines
 
 
 def _revive(row):
@@ -752,6 +859,19 @@ def m_quantile(r):
     return m.quantile_penalty(r['sigma_total'], r['inputs'], r['q'])
 
 
+def model_mismatch(man, active):
+    """Why a stored table cannot be re-selected under `active`, or None. A stored
+    row passed the security gate of the model it was searched under and is not
+    re-checked; a manifest without the field predates `conservative`."""
+    was = man.get('security_model') or 'standard'
+    if was == active:
+        return None
+    return ("this table was searched under security model `%s` and the model in force "
+            "is `%s`: its stored rows were never checked against it. Run a fresh "
+            "`table plan`, or set ESTIMATOR_SECURITY_MODEL=%s to re-select as searched."
+            % (was, active, was))
+
+
 def _same_pick(a, b):
     if (a is None) != (b is None):
         return False
@@ -798,14 +918,53 @@ def repick(a):
     tol = man.get('tolerance', 1)
     sec_cache = sec.load() if sec_source == 'estimator' else None
     sec_model = sec.active_model()
+    why = model_mismatch(man, sec_model)
+    if why:
+        sys.exit(why)
     cap = a.max_key_mib * (1 << 20) if a.max_key_mib else 0
     os.makedirs(a.out_dir, exist_ok=True)
+    # --merge: the same cell's stored rows from other tables compete here
+    extra, ext_n, merged = {}, man.get('extrapolate_n'), []
+    for d in a.merge:
+        with open(os.path.join(d, 'manifest.json')) as f:
+            m2 = json.load(f)
+        why = model_mismatch(m2, sec_model)
+        if not why and (m2.get('security', 'estimator'), m2.get('tolerance', 1)) != (sec_source, tol):
+            why = "searched with a different security source or tolerance"
+        if why:
+            sys.exit("--merge %s: %s" % (d, why))
+        ext_n = ext_n or m2.get('extrapolate_n')
+        merged.append(os.path.abspath(d))
+        for c2 in m2['cells']:
+            extra.setdefault(c2['name'], []).extend(c2.get('front') or [])
+
+    # --only / --extra-margin: re-select named cells, the rest keep their pick
+    names = set(c['name'] for c in man['cells'])
+    only = set(x for o in a.only for x in o.split(',') if x)
+    more = {}
+    for item in a.extra_margin:
+        nm, _, bits = item.partition('=')
+        try:
+            more[nm] = float(bits)
+        except ValueError:
+            sys.exit("--extra-margin %s: expected NAME=BITS" % item)
+    unknown = sorted((only | set(more)) - names)
+    if unknown:
+        sys.exit("not a cell of %s: %s" % (a.dir, ", ".join(unknown)))
 
     results, rows = [], []
     moved_all, n_stored = [], 0
     for cell in man['cells']:
-        tgt, level = cell['target'], cell['level']
-        front = [_revive(x) for x in cell.get('front') or []]
+        level = cell['level']
+        if only and cell['name'] not in only:
+            res = dict(cell)
+            res['old_pick'] = cell.get('pick')
+            results.append(res)
+            rows.append((cell['name'], cell.get('pick'), cell.get('pick'), cell['target']))
+            continue
+        # selection target: the cell's own, less the margin a short measurement asked for
+        tgt = cell['target'] - more.get(cell['name'], 0.0)
+        front = [_revive(x) for x in (cell.get('front') or []) + extra.get(cell['name'], [])]
         n_stored += len(front)
         # Re-PRICE under the current model: evaluate() recomputes gate_us from
         # the active cost cells and the noise figures from the noise model, so
@@ -815,14 +974,21 @@ def repick(a):
         for r in front:
             r['net_margin'] = tgt - r['log2pf_cert'] - r['band']
             r['neg_margin'] = -r['net_margin']
+            if m.n_is_extrapolated(r['N']):
+                r['n_extrapolated'] = True
         front = e.pareto([r for r in front if r['log2pf_cert'] <= tgt])
 
         def _eval(cand, level=level):
             sd = e.CURVE_FOR_DIST[cand['key_dist']]
             why = e.prune(cand, level=level, secret_dist=sd, sec_source=sec_source,
                           sec_tolerance=tol, sec_cache=sec_cache, sec_model=sec_model,
-                          w32_needs_hybrid=True)
-            return why if why else e.evaluate(cand)
+                          extrapolate_n=ext_n, w32_needs_hybrid=True)
+            if why:
+                return why
+            ev = e.evaluate(cand)
+            if not isinstance(ev, str) and m.n_is_extrapolated(cand['N']):
+                ev['n_extrapolated'] = True
+            return ev
 
         n0 = len(front)
         if a.refine:
@@ -835,12 +1001,14 @@ def repick(a):
                 r['spendable'] = False
         pick, cap_info = _select(front, cell['name'], a.max_key_mib, a.key_cap_mult,
                                  a.key_cap_gib, a.key_cap_lambda, method=cell['method'],
-                                 key_cap_hard=a.key_cap_hard)
+                                 key_cap_hard=a.key_cap_hard, key_tie_band=_tie_band(a))
 
         res = dict(cell)
         res['front'] = [_jsonable(x) for x in front]
         res['pick'] = _jsonable(pick) if pick else None
         res['old_pick'] = cell.get('pick')
+        if more.get(cell['name']):
+            res['extra_margin'] = more[cell['name']]
         res['refinements_added'] = len(front) - n0
         res.update(cap_info)
         results.append(res)
@@ -896,12 +1064,14 @@ def repick(a):
 
     out = dict(man)
     out.update(cells=results, repicked_from=os.path.abspath(a.dir),
+               security_model=sec_model,
                quantile_budget=True, per_key_log2pf_scatter=m.PER_KEY_LOG2PF_SCATTER,
                quantile_z=m.Z_90, map_refinement=bool(a.refine), map_grid=False,
                map_boundary=bool(a.refine and a.boundary), autokeys_grid=False,
                key_cap_mult=a.key_cap_mult, key_cap_gib=parse_key_cap(a.key_cap_gib),
                key_cap_lambda=a.key_cap_lambda,
                key_cap_rule='hard' if a.key_cap_hard else 'soft', repriced=True,
+               key_tie_band=_tie_band(a), extrapolate_n=ext_n, merged_from=merged,
                dropped_ks=man.get('dropped_ks', '0'),
                key_layout=dict(ksk_top_compact=m.KSK_TOP_COMPACT,
                                rk_top_compact=m.RK_TOP_COMPACT,
@@ -911,9 +1081,20 @@ def repick(a):
     with open(mpath, 'w') as f:
         json.dump(out, f, indent=1, default=str)
     ok = [r for r in results if r['pick']]
+    keys, samples = man.get('keys', 8), man.get('samples', 1250)
+    have = {}
+    if a.log:
+        # a cell whose pick did not change keeps the keys already measured for it
+        have, lines = _carry(a.log, results, keys, samples,
+                             uncapped=(names - only) if only else ())
+        cpath = os.path.join(a.out_dir, 'carried.log')
+        with open(cpath, 'w') as f:
+            f.writelines(lines)
+        print("carried:  %s   (%d records for %d cells; `finish` reads it with the new log)"
+              % (cpath, len(lines), len(have)))
     ppath = os.path.join(a.out_dir, 'plan.cmds')
-    _write_plan(ppath, ok, len(results), man.get('keys', 8), man.get('samples', 1250))
-    print("manifest: %s\nplan:     %s   (%d runs)" % (mpath, ppath, len(ok) * man.get('keys', 8)))
+    runs = _write_plan(ppath, ok, len(results), keys, samples, have=have)
+    print("manifest: %s\nplan:     %s   (%d runs)" % (mpath, ppath, runs))
     return 0
 
 
@@ -966,6 +1147,12 @@ def main(argv=None):
                         'library shipped for that set (frozen 238153db table; '
                         'name, then name without method suffix, then without '
                         'LPF_); gate-first within it, least-key beyond it')
+    p.add_argument('--key-tie-band', type=float, default=None, dest='key_tie_band',
+                   help='least key material within this many PERCENT of the best score wins '
+                        '(default 1: one speed to the cost model). 0 = fastest outright')
+    p.add_argument('--extrapolate-only', action='store_true', dest='extrapolate_only',
+                   help='enumerate ONLY the --extrapolate-n dimension; `repick --merge` '
+                        'joins the result to a table searched over the measured range')
     p.add_argument('--extrapolate-n', type=int, dest='extrapolate_n',
                    help='ALSO enumerate this ring dimension, above the range the '
                         'noise model was measured over (512..2048) and at most one '
@@ -1047,6 +1234,24 @@ def main(argv=None):
     rp.add_argument('--no-boundary', action='store_false', dest='boundary',
                     help='ladder points only, no bisection to the admissibility '
                          'boundary (isolates Hong & Lee Thm 4.3 in an A/B)')
+    rp.add_argument('--key-tie-band', type=float, default=None, dest='key_tie_band',
+                    help='least key material within this many PERCENT of the best score wins '
+                        '(default 1: one speed to the cost model). 0 = fastest outright')
+    rp.add_argument('--merge', action='append', default=[], metavar='DIR',
+                    help='also offer each cell the stored frontier of the same cell in '
+                         'this table directory (repeatable); how an --extrapolate-only '
+                         'search competes with the measured dimensions')
+    rp.add_argument('--log', action='append', default=[], metavar='FILE',
+                    help='measurement log(s) of the old picks: records of a cell whose '
+                         'pick is unchanged are carried into OUT/carried.log and the '
+                         'plan asks only for the keys still missing')
+    rp.add_argument('--only', action='append', default=[], metavar='CELL[,CELL]',
+                    help='re-select only these cells; every other cell keeps its stored '
+                         'pick (repeatable)')
+    rp.add_argument('--extra-margin', action='append', default=[], metavar='CELL=BITS',
+                    dest='extra_margin',
+                    help='select CELL against a target BITS stricter than its own: for a '
+                         'pick that measured short (repeatable)')
     rp.set_defaults(fn=repick)
 
     c = sub.add_parser('compare', help='two table runs side by side: does the '

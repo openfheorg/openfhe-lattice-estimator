@@ -78,7 +78,9 @@ def fit_points(path):
     pts = {}
     for line in open(path):
         w = line.split()
-        if len(w) > 4 and w[0] in ("GINX", "LMKCDEY", "AP") and w[-1].endswith("%"):
+        # a row may carry a trailing note ("c3 BELOW QUANTUM -> 0 ..."), so look
+        # for the residual columns anywhere after the coefficients
+        if len(w) > 4 and w[0] in ("GINX", "LMKCDEY", "AP") and any(t.endswith("%") for t in w[4:]):
             try:
                 pts[w[0]] = pts.get(w[0], 0) + int(w[3])
             except ValueError:

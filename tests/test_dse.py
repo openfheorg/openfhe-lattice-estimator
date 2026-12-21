@@ -75,6 +75,100 @@ def main():
           m.log2_pf(s, 3, 2048) > m.log2_pf(s, 2, 2048), True)
     check("log2_pf is monotone in arity (4 worse than 3)",
           m.log2_pf(s, 4, 2048) > m.log2_pf(s, 3, 2048), True)
+    print("\nLMKCDEY's round-to-odd shift at the gate input")
+    # Measured on llserver 2026-12-10: the shift predicts every output of 28800
+    # ternary gates at reduced q, and 274 wrong answers against 269 observed.
+    for meth in ("GINX", "AP"):
+        check("input_shift(%s) is zero" % meth, m.input_shift(meth, 600), dict(in_var=0.0, in_offset=0.0, in_offset_sd=0.0))
+    sh = m.input_shift("LMKCDEY", 600)
+    check("LMKCDEY ternary variance is n/6", sh['in_var'], 100.0, tol=1e-9)
+    check("...and the offset is 1.645 * sqrt(n/6)", sh['in_offset'], m.Z_90_TWO_SIDED * 10.0, tol=1e-9)
+    check("...with its standard deviation across keys alongside", sh['in_offset_sd'], 10.0, tol=1e-9)
+    check("a Gaussian secret carries 15x the variance",
+          m.input_shift("LMKCDEY", 600, "GAUSSIAN")['in_var'] / sh['in_var'], 3.19 ** 2 * 1.5, tol=1e-9)
+    check("pooled folds the offset into the variance",
+          m.input_shift("LMKCDEY", 600, pooled=True),
+          dict(in_var=200.0, in_offset=0.0, in_offset_sd=0.0))
+    check("log2_pf is unchanged at zero shift",
+          m.log2_pf(19.77, 2, 2048, **m.input_shift("GINX", 554)), m.log2_pf(19.77, 2, 2048))
+    check("a set at -64 on output noise alone is near -51 as LMKCDEY",
+          m.log2_pf(19.77, 2, 2048, **m.input_shift("LMKCDEY", 554)), -51.0, tol=0.2)
+    check("the shift lowers the sensitivity to sigma",
+          m.log2pf_sensitivity(19.77, 2, 2048, **sh) < m.log2pf_sensitivity(19.77, 2, 2048), True)
+    # q a multiple r*2N above 2N: the library rounds to the nearest odd value at 2N (#1464)
+    check("nearest-odd rounding variance at r = 4 is 11/32", m.odd_rounding_var(4), 0.34375, tol=1e-12)
+    check("...and tends to 1/3", m.odd_rounding_var(10 ** 6), 1.0 / 3.0, tol=1e-6)
+    _odd = m.input_shift("LMKCDEY", 600, q=8192, N=1024)
+    check("above 2N there is no offset", (_odd['in_offset'], _odd['in_offset_sd']), (0.0, 0.0))
+    check("...and the variance, in units of q, is r^2 (0.34375 * n * 2/3 + 1/12)",
+          _odd['in_var'], 16 * (0.34375 * 400 + 1 / 12.0), tol=1e-9)
+    check("q = 2N keeps the offset", m.input_shift("LMKCDEY", 600, q=2048, N=1024), sh)
+    check("GINX at q <= 2N carries nothing", m.input_shift("GINX", 600, q=2048, N=1024)['in_var'], 0.0)
+    check("GINX/AP above 2N: nearest rounding to 2N, r^2 (1 - 1/r^2)/12 (n * 2/3 + 1)",
+          m.input_shift("GINX", 600, q=8192, N=1024)['in_var'], 16 * (15.0 / 16) / 12 * 401, tol=1e-9)
+    check("...with no offset", m.input_shift("AP", 600, q=8192, N=1024)['in_offset'], 0.0)
+    check("AP counts its digits against 2N above it", (m.acc_modulus(8192, 1024), m.acc_modulus(1024, 1024)),
+          (2048, 1024))
+    import dse_enumerate as _enq
+    _lq = {cd['q'] for cd in _enq.candidates(dict(N=(1024,), log_q_big=(26,), log_q_ks=(15,), base_ks=(32,),
+                                                n_step=512), method="LMKCDEY", key_dist="UNIFORM_TERNARY",
+                                           word_size=32)}
+    check("the LMKCDEY search uses q = 8N", _lq, {8192})
+    _gq = {cd['q'] for cd in _enq.candidates(dict(N=(1024,), log_q_big=(26,), log_q_ks=(15,), base_ks=(32,),
+                                                n_step=512), method="GINX", key_dist="UNIFORM_TERNARY",
+                                           word_size=32)}
+    check("GINX keeps the divisors of 2N and adds q = 8N", _gq, {1024, 2048, 8192})
+    check("a multiple of 2N is valid for every method, a non-multiple above 2N is not",
+          (c.ct_modulus_divides_2n(8192, 1024, "LMKCDEY"), c.ct_modulus_divides_2n(8192, 1024, "GINX"),
+           c.ct_modulus_divides_2n(3072, 1024, "LMKCDEY")), (True, True, False))
+    # One quantile across keys over the offset and the scatter together. The two
+    # quantiles taken separately and added describe about the 96th-percentile key.
+    _stacked = (m.Z_90 * m.PER_KEY_LOG2PF_SCATTER * m.log2pf_sensitivity(19.77, 2, 2048, **sh)
+                * (1 + sh['in_var'] / (2 * 19.77 ** 2)))
+    _joint = m.quantile_penalty(19.77, 2, 2048, **sh)
+    check("the LMKCDEY budget is one quantile over offset and scatter: above the offset-only key",
+          _joint > 0, True)
+    check("...and below the two quantiles stacked", _joint < _stacked - 1.0, True)
+    check("...1.18 bits", _joint, 1.183, tol=2e-3)
+    check("...where stacking gave 3.05", _stacked, 3.053, tol=2e-3)
+    check("key_quantile with no offset spread is mean + z*spread",
+          m.key_quantile(-70.0, 3.0, 7.0, 0.0, m.Z_90_TWO_SIDED), -70.0 + m.Z_90 * 3.0)
+    check("...with no scatter it is the key at the offset's own quantile (quadrature: 0.1 bits)",
+          m.key_quantile(-70.0, 1e-9, 7.0, 0.3, m.Z_90_TWO_SIDED), -70.0, tol=0.1)
+    check("...and it grows with the scatter",
+          m.key_quantile(-70.0, 4.0, 7.0, 0.3, m.Z_90_TWO_SIDED)
+          > m.key_quantile(-70.0, 2.0, 7.0, 0.3, m.Z_90_TWO_SIDED) > -70.0, True)
+    import random as _rq
+    _rq.seed(5)
+    _l = lambda x: m._log2pf_x(x)
+    _mc = sorted(-70.0 + _l(7.0 + 0.3 * (m.Z_90_TWO_SIDED - abs(_rq.gauss(0, 1)))) - _l(7.0)
+                 + 2.0 * _rq.gauss(0, 1) for _ in range(200000))
+    check("...matching a simulation of keys (constant scatter, within 0.15 bits)",
+          abs(m.key_quantile(-70.0, 2.0, 7.0, 0.3, m.Z_90_TWO_SIDED)
+              - _mc[int(0.9 * len(_mc))]) < 0.15, True)
+    check("...and is the plain one without a shift",
+          m.quantile_penalty(19.77, 2, 2048, **m.input_shift("GINX", 554)),
+          m.quantile_penalty(19.77, 2, 2048))
+    import dse_verify as _vs
+    _keys = [(19.5 + 0.05 * i, 0.0) for i in range(8)]
+    check("certify counts it",
+          _vs.certify(_keys, 2, 2048, samples_per_key=1250, **sh)[0]
+          > _vs.certify(_keys, 2, 2048, samples_per_key=1250)[0] + 10, True)
+    _cs, _us, _ds = _vs.certify(_keys, 2, 2048, samples_per_key=1250, **sh)
+    check("...as one quantile: between the offset-only key and the stacked sum",
+          _ds['mean_log2pf'] < _cs < _ds['mean_log2pf'] + _vs.Z_90 * _ds['spread'], True)
+    _cg, _ug, _dg = _vs.certify(_keys, 2, 2048, samples_per_key=1250)
+    check("...and without a shift it is still mean + Z_90 * spread",
+          _cg, _dg['mean_log2pf'] + _vs.Z_90 * _dg['spread'])
+    import tempfile
+    with tempfile.NamedTemporaryFile('w', suffix='.log', delete=False) as _f:
+        _f.write("record| label=a n=600 method=3 keydist=UNIFORM_TERNARY sigma=19.5 mean=0.1\n"
+                 "record| label=b n=600 method=2 keydist=UNIFORM_TERNARY sigma=19.5 mean=0.1\n")
+    _sh = _vs.read_shifts(_f.name)
+    os.unlink(_f.name)
+    check("read_shifts takes the method from the record", (_sh['a'], _sh['b']),
+          (sh, dict(in_var=0.0, in_offset=0.0, in_offset_sd=0.0)))
+
     check("designed_arity(STD256Q_4)", sf.designed_arity('STD256Q_4'), 4)
     check("designed_arity(STD128_3_LMKCDEY)", sf.designed_arity('STD128_3_LMKCDEY'), 3)
     check("designed_arity(STD128)", sf.designed_arity('STD128'), 2)
@@ -110,11 +204,10 @@ def main():
     # expensive, so it can only lose ground to a winner that was already below.
     check("every shipped qKS still narrows", c.hybrid_switch32_ok(1024, 2**15, 256), True)
 
-    print("\nthe ciphertext modulus must divide 2N, which the library now enforces")
+    print("\nthe ciphertext modulus must divide 2N or be a multiple of it, which the library enforces")
     check("q = N", c.ct_modulus_divides_2n(1024, 1024), True)
     check("q = 2N", c.ct_modulus_divides_2n(2048, 1024), True)
-    check("q = 4N is refused (BootstrapGateCore throws)",
-          c.ct_modulus_divides_2n(4096, 1024), False)
+    check("q = 4N is a multiple of 2N", c.ct_modulus_divides_2n(4096, 1024), True)
     check("a modulus that does not divide is refused",
           c.ct_modulus_divides_2n(3000, 1024), False)
     check("zero is refused rather than dividing by it",
@@ -478,6 +571,62 @@ def main():
     check("candidates() yields the extra n inside [step, N]", 558 in seen and 1500 not in seen and 16 not in seen, True)
     check("...and still the grid", 544 in seen and 576 in seen, True)
 
+    print("\nthe table prefilter reads the rows that go with the security model")
+    # HEORG24 (MATZOV) for a classical level under `conservative`; HEStd otherwise.
+    import paramstable as pt
+    check("standard reads the HEStd rows", (pt.max_logq(1024, "STD128", "ternary", "standard"),
+                                           pt.max_logq(2048, "STD256", "ternary", "standard")), (27.0, 29.0))
+    check("conservative reads HEORG24 at a classical level",
+          (pt.max_logq(1024, "STD128", "ternary", "conservative"),
+           pt.max_logq(2048, "STD256", "ternary", "conservative")), (26.0, 27.0))
+    check("...and the HEStd rows at a quantum level, which are the stricter",
+          pt.max_logq(2048, "STD192Q", "ternary", "conservative"), 35.0)
+    check("...and where HEORG24 has no table (uniform secrets)",
+          pt.max_logq(2048, "STD128", "uniform", "conservative"), 56.0)
+    check("the security tool and the tables agree on the model in force",
+          sec.active_model(), pt.active_security_model())
+
+    print("\na boundary is found without a priced grid, from a seed on either side")
+    for seed in (540, 570, 600, 900, 64):
+        pair = sec._straddle_n(lambda n: n >= 570, seed)
+        check("straddle from %d brackets the boundary" % seed,
+              pair is not None and pair[0] < 570 <= pair[1]
+              and sec._bisect_n(lambda n: n >= 570, *pair) == 570, True)
+    check("...and says so when nothing up to the cap is secure",
+          sec._straddle_n(lambda n: False, 600, n_max=1024), None)
+
+    print("\nan unpriced dimension is bracketed by the priced boundaries")
+    bnd = {"14": 532, "15": 570, "16": 609}
+    check("between two boundaries the bound is exact",
+          [sec._bracket(n, bnd) for n in (570, 576, 608)], [(15, 15)] * 3)
+    check("below the lowest only the ceiling is known, above the highest only the floor",
+          (sec._bracket(531, bnd), sec._bracket(640, bnd)), ((None, 13), (16, None)))
+    kb = sec._key("STD128", "ternary", "conservative", False, 1)
+    cb = {"entries": {kb: {"609": 17, "1024": 26}}, "boundaries": {kb: bnd}}
+    look = lambda n: sec.certified_bounds(n, "STD128", "ternary", "conservative", False,
+                                          cache=cb, tolerance_bits=1)
+    check("a priced entry wins over the bracket", (look(609), look(576)), ((17, 17), (15, 15)))
+    exact = lambda n, b=None: sec.certified_exact(
+        n, "STD128", "ternary", "conservative", False,
+        cache=cb if b is None else {"entries": {}, "boundaries": {kb: b}}, tolerance_bits=1)
+    check("the selector reads an entry or a closed bracket, and nothing looser",
+          (exact(609), exact(576), exact(531), exact(640)), (17, 15, None, None))
+    check("...and a missing boundary in between leaves the bracket open",
+          exact(576, {"14": 532, "16": 609}), None)
+    check("the plain lookup stays exact-entry only",
+          sec.max_logq_certified(576, "STD128", "ternary", "conservative", False,
+                                 cache=cb, tolerance_bits=1), None)
+    import dse_enumerate as en_sec
+    def gate(n, lqks):
+        return en_sec.security_ok(dict(n=n, q_ks=2 ** lqks, N=1024, log_q_big=26), "STD128",
+                                  "ternary", "estimator", cb, "conservative", 1)
+    check("the search admits what the bracket certifies and refuses what it rules out",
+          (gate(576, 15), gate(576, 16), gate(500, 14)),
+          (None, 'security (estimator)', 'security (estimator)'))
+    check("...and calls unpriced only what the boundaries cannot decide",
+          (gate(640, 16), gate(640, 17), gate(500, 13)),
+          (None, 'security (unpriced)', 'security (unpriced)'))
+
     print("\nthe leave-region-out map labels regions the way the search does")
     import dse_lso as lso
     fh = tempfile.NamedTemporaryFile('w', suffix='.log', delete=False)
@@ -689,8 +838,9 @@ def main():
 
     # Staging must reach the same answer as the exhaustive sweep. Checked on a
     # real cell rather than asserted: STD128 arity 2, where the winner is a
-    # two-base map that only the refinement can reach.
-    grid = dict(inputs=2, N=(1024,), log_q_big=(27,), q=(2048,), n_step=32)
+    # two-base map that only the refinement can reach. logQ 26 is admissible
+    # under either security model.
+    grid = dict(inputs=2, N=(1024,), log_q_big=(26,), q=(2048,), n_step=32)
     _, _, f_stage = en.run(-64.0, method='GINX', grid=grid, level='STD128',
                            sec_source='estimator', sec_tolerance=1,
                            refine=True, multi_base=False)
@@ -762,10 +912,10 @@ def main():
     # the model wrong on 5 of 5. The parameters now travel with the measurement.
     import dse_shipfit as sf2
     import dse_measured as dm2
-    check("live control has 4 sets measured at 41709fbc", len(dm2.CONTROL), 4)
+    check("live control has 4 sets", len(dm2.CONTROL), 4)
     check("...each carries its own parameters and sigma",
           all({'params', 'sigma', 'method'} <= set(c) for c in dm2.CONTROL.values()), True)
-    check("...STD128 in it is the re-selected geometry, n=554", dm2.CONTROL['STD128']['params']['n'], 554)
+    check("...STD128 in it is the library's row, n=570", dm2.CONTROL['STD128']['params']['n'], 570)
     check("historical control keeps the five 238153db sets inline", len(dm2.CONTROL_HISTORICAL), 5)
     check("...with STD128 at n=556 (the geometry that was measured)",
           dm2.CONTROL_HISTORICAL['STD128']['params']['n'], 556)
@@ -877,6 +1027,77 @@ def main():
     check("...but not under the hard rule", (pk['gate_us'], info['over_cap'], info['key_cap_rule']), (12.0, False, 'hard'))
     pk, info = tb._select([dict(x) for x in fr2], 'STD128_LMKCDEY', 0, None, "none", 1.0, method='LMKCDEY')
     check("'none' is the plain gate-first policy", (pk['gate_us'], info['key_cap_mib']), (10.0, None))
+
+    print("\nwithin one speed the least key material wins")
+    ft = [dict(gate_us=100.0, key_bytes=900, net_margin=1.0),
+          dict(gate_us=100.5, key_bytes=300, net_margin=1.0),
+          dict(gate_us=102.0, key_bytes=100, net_margin=1.0),
+          dict(gate_us=100.2, key_bytes=50, net_margin=-1.0)]
+    check("the default band is 1%", en.KEY_TIE_BAND, 0.01)
+    check("0.5% slower for a third of the key is taken; 2% slower is not",
+          en.default_policy(ft)['key_bytes'], 300)
+    check("band 0 is the fastest outright", en.default_policy(ft, 0.0)['key_bytes'], 900)
+    check("a wider band reaches further", en.default_policy(ft, 0.025)['key_bytes'], 100)
+    check("the same rule under a cap nothing exceeds",
+          en.key_cap_policy(ft, 5000)[0]['key_bytes'], 300)
+    # cap 250: scores 100*(1+2*2.6)=620, 100.5*(1+2*0.2)=140.7, 102 -> best 102, alone in band
+    check("...and the band is taken on the SCORE, so an over-cap row is not 'near'",
+          en.key_cap_policy(ft, 250), (ft[2], False))
+    pk, info = tb._select([dict(x) for x in ft], 'STD128', 0, None, "none", None, method='GINX',
+                          key_tie_band=0.0)
+    check("the table driver passes the band through", pk['key_bytes'], 900)
+    fx = [dict(N=2048, gate_us=100.0, key_bytes=900, net_margin=1.0),
+          dict(N=4096, gate_us=100.5, key_bytes=300, net_margin=1.0)]
+    pk, info = tb._select([dict(x) for x in fx], 'STD128', 0, None, "none", None, method='GINX')
+    check("an extrapolated dimension does not win on key size alone", pk['N'], 2048)
+    fx[1]['gate_us'] = 99.0
+    pk, info = tb._select([dict(x) for x in fx], 'STD128', 0, None, "none", None, method='GINX')
+    check("...it wins where it is faster", pk['N'], 4096)
+    pk, info = tb._select([dict(fx[1], gate_us=500.0)], 'STD128', 0, None, "none", None, method='GINX')
+    check("...or where the measured range has no set", pk['N'], 4096)
+    g4 = en.extrapolated_grid({'inputs': 4}, 4096)
+    check("an extrapolated dimension joins the measured ones, with its q",
+          (4096 in g4['N'], 2048 in g4['N'], 8192 in g4['q']), (True, True, True))
+    check("...or stands alone", en.extrapolated_grid(None, 4096, True)['N'], (4096,))
+
+    print("\na repick keeps the measurements of the picks it did not change")
+    pk_l = dict(n=730, N=2048, q=4096, log_q_big=28, q_ks=32768, base_ks=512, inputs=2,
+                gadget_map=[[128, 656], [1024, 74]], method='LMKCDEY', autokeys=40,
+                key_dist='GAUSSIAN', sigma=3.19, sigma_total=39.0, log2pf=-70.0, band=3.0,
+                gate_us=5e4, key_bytes=2 ** 30, target=-64.0)
+    rec = ("record| label=%s set=- inputs=2 N=2048 n=730 q=4096 logQ=28 qks=32768 baseks=512 "
+           "gmap=%s baseg=- baserk=64 method=3 autokeys=40 keydist=GAUSSIAN keys=1 "
+           "sigma=%s mean=0.1 samples=1250 FAILURES=0 secs=9\n")
+    cells_c = [dict(name='A', pick=pk_l, target=-64.0, inputs=2, method='LMKCDEY', level='STD192'),
+               dict(name='B', pick=dict(pk_l, base_ks=64), target=-64.0, inputs=2,
+                    method='LMKCDEY', level='STD192'),
+               dict(name='C', pick=None)]
+    with tempfile.TemporaryDirectory() as td:
+        lg = os.path.join(td, 'old.log')
+        with open(lg, 'w') as f:
+            f.write("PLAN START\n")
+            f.write("".join(rec % ('A', '128:656,1024:74', s) for s in ('39.0', '38.5', 'NA', '40.1')))
+            f.write(rec % ('A', '128:700,1024:30', '37.0'))          # another map
+            f.write(rec % ('B', '128:656,1024:74', '39.2'))          # B's pick has another baseKS
+        have, lines = tb._carry([lg], cells_c, 2, 1250)
+        check("only records of the current pick are carried, up to the key count",
+              (have, len(lines)), ({'A': 2}, 2))
+        have, lines = tb._carry([lg], cells_c, 8, 1250)
+        check("a record without a sigma is not a measurement", have, {'A': 3})
+        have1, lines1 = tb._carry([lg], cells_c, 2, 1250, uncapped={'A'})
+        check("a kept cell carries every record of its pick", (have1, len(lines1)), ({'A': 3}, 3))
+        pp = os.path.join(td, 'plan.cmds')
+        runs = tb._write_plan(pp, [c for c in cells_c if c['pick']], 3, 8, 1250, have=have)
+        body = open(pp).read()
+        check("the plan asks for the keys still missing", (runs, body.count('-b 512'), body.count('-b 64 ')), (13, 5, 8))
+        runs = tb._write_plan(pp, cells_c[:1], 3, 8, 1250, have={'A': 8})
+        check("...and for nothing where a cell is complete", (runs, '# label' in open(pp).read()), (0, False))
+
+    print("\na table is re-selected only under the security model it was searched under")
+    check("same model re-selects", tb.model_mismatch({'security_model': 'conservative'}, 'conservative'), None)
+    check("a manifest without the field was searched under standard",
+          (tb.model_mismatch({}, 'standard'), 'standard' in (tb.model_mismatch({}, 'conservative') or '')),
+          (None, True))
 
     print("\nrepick re-prices stored rows under the current model")
     import dse_enumerate as _en
@@ -1233,8 +1454,10 @@ def main():
                      cwd=os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir))
         check("extending a table keeps the comment describing the kept rows",
               'kept the previous comment' in r2.stdout, True)
-        check("...so the older measurement is still documented",
-              'AP at 238153db' in r2.stdout, True)
+        _tbl = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir,
+                                 'scripts', 'paramsestimator', 'dse_model.py')).read()
+        _first = re.search(r"_CELLS_MULTI_CLANG = \{\n(    #.*)\n", _tbl).group(1)
+        check("...so the older measurement is still documented", _first in r2.stdout, True)
 
     print("\nthe regime's provenance is per method, and derived rather than kept by hand")
     _r = dict(by_method={
@@ -1275,9 +1498,19 @@ def main():
     check("...and every method with cells has a record",
           [k for k, r in m.COST_REGIMES.items()
            if {c[0] for c in r["cells"]} - set(r["by_method"])], [])
-    prov2 = m.cost_provenance()
     _active = m.COST_REGIMES[m.ACTIVE_REGIME]
-    check("provenance prints each method's pin, timing count and date",
+    _keep = (_active["pins_by_method"], _active.get("carried_why"))
+    _active["pins_by_method"] = dict(_keep[0], **{sorted(_keep[0])[0]: "b" * 40})
+    _active["carried_why"] = "a reason"
+    try:
+        prov2 = m.cost_provenance()
+    finally:
+        _active["pins_by_method"] = _keep[0]
+        if _keep[1] is None:
+            del _active["carried_why"]
+        else:
+            _active["carried_why"] = _keep[1]
+    check("a regime resting on two commits prints each method's pin, timing count and date",
           [me for me in _active["by_method"]
            if not re.search(r"%s [0-9a-f]{8} \(\d+ timings, \d{4}-\d\d-\d\d\)" % me,
                             prov2)], [])
@@ -1307,9 +1540,10 @@ def main():
                                      {"GINX": (here, "2026-09-10", 60, "box B")})
         check("the pasted method's record is rewritten",
               'dict(pin="%s", on="2026-09-10", points=60' % here in out, True)
+        _ap = re.search(r'\("multi", "libomp"\): dict\(.*?("AP":\s+dict\([^\n]*\))',
+                        model_src, re.S).group(1)
         check("...the others keep theirs verbatim, symbols and all",
-              '"AP":      dict(pin=PIN_2381, on="2026-09-07",  points=563, box=COST_BOX)' in out,
-              True)
+              ("PIN_" in _ap, _ap in out), (True, True))
         check("...and a fit at the regime's own pin does not move it", moved, None)
         out2, moved2 = ac.patch_regime(model_src, "multi/libomp",
                                        {"GINX": ("c" * 40, "2026-09-10", 60, "box B")})
@@ -1324,15 +1558,21 @@ def main():
         for name in [n for n in list(sys.modules) if n == "dse_model"]:
             del sys.modules[name]
         import dse_model as m3
+        _bm = m.COST_REGIMES[("multi", "libomp")]["by_method"]
         check("the patched model imports and rolls up to the new total",
-              m3.COST_REGIMES[("multi", "libomp")]["points"], 563 + 60 + 530)
+              m3.COST_REGIMES[("multi", "libomp")]["points"],
+              _bm["AP"]["points"] + 60 + _bm["LMKCDEY"]["points"])
         # A pin move makes the methods NOT in the fit carried to a commit nobody
         # measured them at. Where the entry has no carried_why, that claim stands
         # with nothing behind it, and the entry that needs one is the quiet case.
         m2dir = os.path.join(td, "m2")
         os.makedirs(m2dir)
         m2 = os.path.join(m2dir, "dse_model.py")
-        open(m2, "w").write(model_src)
+        # the entry with no carried_why: strip single/libomp's if it has one
+        _nocarry = re.sub(
+            r'(\("single", "libomp"\): dict\(\n\s+threads=1, compiler="[^"]*", pin=[^,]+,)'
+            r'\n\s+carried_why=(?:\s*"[^"\n]*")+,', r'\1', model_src, count=1)
+        open(m2, "w").write(_nocarry)
         ac_py = os.path.join(TOOLS_D, "apply_cells.py")
         r_s = _sp.run([sys.executable, ac_py, fit, "--regime", "single/libomp",
                        "--merge", "--update-regime", "--model", m2,
@@ -1342,7 +1582,11 @@ def main():
               "NO carried_why" in r_s.stdout, True)
         check("...naming the method it now carries",
               "LMKCDEY is now CARRIED" in r_s.stdout, True)
-        open(m2, "w").write(model_src)
+        # an entry that does carry: give multi/libomp a carried_why if it has none
+        _carried = model_src if 'carried_why=' in ac._regime_entry(model_src, "multi/libomp") else re.sub(
+            r'(\("multi", "libomp"\): dict\(\n\s+threads=8, compiler="[^"]*", pin=[^,]+,)',
+            r'\1\n        carried_why="a reason",', model_src, count=1)
+        open(m2, "w").write(_carried)
         r_m = _sp.run([sys.executable, ac_py, fit, "--regime", "multi/libomp",
                        "--merge", "--update-regime", "--model", m2,
                        "--pin", "c" * 40, "--box", "box B", "--on", "2026-09-10"],
@@ -1652,12 +1896,24 @@ def main():
     _r = m.COST_REGIMES[("multi", "libomp")]
     check("multi/libomp says which library its cells describe",
           "describing OpenFHE %s" % _r["pin"][:8] in prov, True)
-    check("...and where each method's cells were measured",
-          [me for me, pin in _r["pins_by_method"].items()
+    check("...and is not flagged stale", "STALE" in prov, False)
+    # where a method's cells were measured elsewhere, it says where and why
+    _keep = (_r["pins_by_method"], _r.get("carried_why"))
+    _r["pins_by_method"] = dict(_keep[0], **{sorted(_keep[0])[0]: "b" * 40})
+    _r["carried_why"] = "a reason"
+    try:
+        prov = m.cost_provenance()
+    finally:
+        _r["pins_by_method"] = _keep[0]
+        if _keep[1] is None:
+            del _r["carried_why"]
+        else:
+            _r["carried_why"] = _keep[1]
+    check("...and where each method's cells were measured, when not at its pin",
+          [me for me, pin in dict(_keep[0], **{sorted(_keep[0])[0]: "b" * 40}).items()
            if "%s %s" % (me, pin[:8]) not in prov], [])
     check("...and what the carry to the pin rests on",
-          "carried to %s" % _r["pin"][:8] in prov, True)
-    check("...and is not flagged stale", "STALE" in prov, False)
+          "carried to %s: a reason" % _r["pin"][:8] in prov, True)
 
     print("\nthe cost fitter reads two-base rows from the maps arm")
     import dse_gatefit as gf

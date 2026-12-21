@@ -84,16 +84,16 @@ TERNARY_ONLY_METHODS = ("GINX",)
 MAX_MODULUS_SIZE32 = 28
 
 
-def ct_modulus_divides_2n(q, N):
-    """True if q | 2N, which BootstrapGateCore requires since 09913224.
+def ct_modulus_divides_2n(q, N, method="GINX"):
+    """True if q | 2N, which BootstrapGateCore requires since 09913224, or q is a
+    multiple of 2N (the input is switched to 2N first, from #1464).
 
-    It THROWS otherwise ("Ciphertext modulus must divide 2N"), where before it
-    looped forever on a modulus above 2N. Every geometry the search emits happens
-    to satisfy it -- q is N or 2N by construction -- so this is a guard against a
-    future grid, and the reason to encode it rather than rely on that is that the
-    failure it prevents is now an exception in the library rather than a slow run.
+    The library throws otherwise; before 09913224 it looped forever on a modulus
+    above 2N. `method` is kept for callers; every method takes both forms.
     """
     q, N = int(q), int(N)
+    if q > 2 * N:
+        return q % (2 * N) == 0
     return q > 0 and (2 * N) % q == 0
 
 

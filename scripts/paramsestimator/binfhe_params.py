@@ -312,7 +312,9 @@ def parameter_selector(bootstrapping_tech, secret_dist, exp_sec_level, exp_decry
             # beat, so a larger -i raises this too rather than being ignored.
             final_samples = max(num_of_samples, FINAL_SAMPLES_FLOOR)
             finalnoise, finalmean, final_gate_us, perf = helperfncs.measure(param_set_final, final_samples, num_of_inputs, num_of_keys)
-            final_dec_fail_rate = helperfncs.get_decryption_failure(finalnoise, ptmod, modulus_q, num_of_inputs)
+            final_dec_fail_rate = helperfncs.get_decryption_failure(
+                finalnoise, ptmod, modulus_q, num_of_inputs,
+                in_var=helperfncs.lmkcdey_input_var(bootstrapping_tech, opt_n, secret_dist))
 
             print("final parameters")
             print("dist_type: ",secret_dist_des)
@@ -427,6 +429,9 @@ def binary_search_n(start_n, end_N, prev_noise, exp_sec_level, target_noise_leve
             continue
         new_noise, new_mean, gate_us, perf = measured
         print("(actual noise, mean, EvalBinGate us) (" + str(new_noise) + ", " + str(new_mean) + ", " + str(gate_us) + ")")
+        # compare what the next gate sees: LMKCDEY's input shift counts against the target
+        new_noise = helperfncs.effective_noise(new_noise, num_of_inputs, helperfncs.lmkcdey_input_var(
+            params.bootstrapping_tech, params.n, params.secret_dist))
 
         if (early_exit_tst):
             if ((new_noise - target_noise_level) > 8):
@@ -501,6 +506,9 @@ def find_opt_n(start_n, end_n, exp_sec_level, target_noise_level, num_of_samples
             continue
         new_noise, new_mean, gate_us, perf = measured
         print("(actual noise, mean, EvalBinGate us) (" + str(new_noise) + ", " + str(new_mean) + ", " + str(gate_us) + ")")
+        # compare what the next gate sees: LMKCDEY's input shift counts against the target
+        new_noise = helperfncs.effective_noise(new_noise, num_of_inputs, helperfncs.lmkcdey_input_var(
+            params.bootstrapping_tech, params.n, params.secret_dist))
 
         if (new_noise < target_noise_level):
             opt_n = newopt_n

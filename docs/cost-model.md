@@ -55,6 +55,16 @@ to 2.8 percent, LMKCDEY 2.3 to 5.5, AP 1.6 to 4.5; out of sample, 0.93 to 1.05
 on the 32 legacy-control candidates and 0.7 to 3.2 percent on the
 pre-re-selection sets.
 
+The widest out-of-sample check is the library's table itself: its 108 sets,
+selected at `cb8bdcb6`, none of which the fit saw, each timed once at 8 threads against the
+median of its 8 gates. The prediction is within 3.1 percent at the median, within
+5 on 81 sets and within 10 on 106. By method the median error is GINX +1.2
+percent, AP +0.1 and LMKCDEY -4.1 (the model calls LMKCDEY faster than it runs),
+and the ten sets at N = 4096 read -4.1. The widest misses are `LPF_STD256_3_AP`
+at -18.5 percent and `LPF_STD192_4_AP` at -10.0. That is the resolution of a
+ranking: two sets predicted within about ten percent of each other are a tie
+until both are timed.
+
 ## Cells
 
 Twelve cells per regime for GINX and LMKCDEY (N in {512, 1024, 2048}, word 32
@@ -62,42 +72,43 @@ and 64), plus six for AP in every regime whose arm has run with `METHODS=1`.
 A regime's cells can rest on more than one pin, by method, because the arm is
 run per method after a pin move (`pins_by_method`; the doctor and
 `cost_provenance()` say which). The default regime, 8 threads, clang-18 with
-libomp, on a single-socket i7-9700: GINX at `238153db` (2026-09-05; verified
-unchanged at `41709fbc` by the 90-row GINX maps control, +0.4 to +0.8 percent),
-AP at `238153db` (2026-09-07), LMKCDEY at `41709fbc` (2026-09-09):
+libomp, on a single-socket i7-9700, all three methods measured at `cb8bdcb6`
+(2026-12-09):
 
 ```
-("AP",       512, 32): (-262.3, 2.147, 0.9273, 11.878),
-("AP",       512, 64): (-60.8, 3.043, 2.8425, 16.045),
-("AP",      1024, 32): (-229.1, 1.234, 1.5641, 17.558),
-("AP",      1024, 64): (-123.2, 1.893, 5.3152, 28.125),
-("AP",      2048, 32): (-434.1, 0.000, 2.7880, 28.901),
-("AP",      2048, 64): (-353.1, 1.947, 10.2781, 53.973),
-("GINX",     512, 32): (-65.8, 14.617, 0.9207, None),
-("GINX",     512, 64): (-53.6, 22.103, 2.8076, None),
-("GINX",    1024, 32): (-34.2, 21.638, 1.6432, None),
-("GINX",    1024, 64): (-10.9, 36.433, 5.3839, None),
-("GINX",    2048, 32): (109.8, 35.249, 3.0881, None),
-("GINX",    2048, 64): (146.0, 66.206, 10.5874, None),
-("LMKCDEY",  512, 32): (188.6, 16.959, 1.3362, 6.510),
-("LMKCDEY",  512, 64): (1187.5, 22.134, 4.0104, 0.000),
-("LMKCDEY", 1024, 32): (1981.9, 24.667, 2.3407, 0.000),
-("LMKCDEY", 1024, 64): (3102.1, 36.361, 7.7425, 13.021),
-("LMKCDEY", 2048, 32): (3015.4, 37.379, 4.7696, 20.345),
-("LMKCDEY", 2048, 64): (5750.6, 58.154, 16.5418, 58.187),
+("AP",       512, 32): (-195.7, 0.990, 0.9180, 12.250),
+("AP",       512, 64): (-225.0, 3.933, 2.4435, 16.108),
+("AP",      1024, 32): (-305.3, 0.171, 1.6074, 18.378),
+("AP",      1024, 64): (-34.7, 0.715, 4.4492, 28.686),
+("AP",      2048, 32): (-487.6, 3.502, 2.7805, 28.766),
+("AP",      2048, 64): (-252.4, 0.363, 8.5058, 52.737),
+("GINX",     512, 32): (-68.9, 14.972, 0.9504, None),
+("GINX",     512, 64): (-127.6, 22.160, 2.3193, None),
+("GINX",    1024, 32): (0.6, 21.616, 1.6567, None),
+("GINX",    1024, 64): (120.6, 34.654, 4.4443, None),
+("GINX",    2048, 32): (-47.0, 37.206, 3.0650, None),
+("GINX",    2048, 64): (-73.3, 64.359, 8.6578, None),
+("LMKCDEY",  512, 32): (531.4, 16.194, 1.4217, 0.000),
+("LMKCDEY",  512, 64): (1060.7, 22.999, 3.2402, 0.000),
+("LMKCDEY", 1024, 32): (740.5, 25.058, 2.3711, 11.393),
+("LMKCDEY", 1024, 64): (2502.5, 37.580, 6.3787, 14.648),
+("LMKCDEY", 2048, 32): (2160.7, 36.904, 4.8084, 24.821),
+("LMKCDEY", 2048, 64): (5584.3, 62.881, 13.2179, 54.118),
 ```
+
+The same regime also holds six cells at N = 4096, measured in the same session.
 
 A `None` coefficient means the measurement never resolved that term; the cell
 refuses any candidate that needs it. A `0.000` in LMKCDEY's `c3` column is
 different and deliberate: the term measured **below the timing quantum** (the
 arm times 8 gates in whole milliseconds, so 125 µs per gate) with a coin-flip
-sign, and is priced as zero with its bound recorded (under 6.5 and 7.3 µs per
-unit of `N/w` in those two cells, under 170 µs a gate at w = 10); refusing it
+sign, and is priced as zero with its bound recorded (under 3.3 and 6.5 µs per
+unit of `N/w` in those two cells, under 170 and 335 µs a gate at w = 10); refusing it
 would drop every automorphism count but 10 at those cells for a cost the data
 says is not there. A clear wrong-sign majority (30 percent or fewer pairs
 positive) is refused. `doctor` prints a note naming the cells priced this way.
 AP's `c3` is its per-product cost and is bounded at zero in the fit, as is its
-`c1`; the `0.000` at AP N=2048/w32 is that bound ([AP caveat](#the-form)).
+`c1` ([AP caveat](#the-form)).
 
 A **w32** cell is timed on the 32-bit key forms inside the 64-bit build, which
 is what a default caller gets at Q up to 2^28 since OpenFHE `9e8045db`
@@ -132,10 +143,10 @@ first reads as a result.
 
 | regime | threads | runtime | methods | pin | measured | why that pin |
 |---|---|---|---|---|---|---|
-| multi / libomp (default) | 8 | clang-18 | AP, GINX, LMKCDEY | describes `v1.6.1` (`b59e1f29`); measured at `41709fbc` (LMKCDEY) and `238153db` (GINX, AP) | 2026-09-09 | the image's pin. The commits between are key layout, key generation, guards, serialization, the table itself, formatting and documentation, and code outside BinFHE, and gate time was measured across each move on this box, so the cells are **carried** rather than re-run; the regime records the carry and `doctor` prints it |
-| multi / libgomp | 8 | gcc-14 | GINX, LMKCDEY | `238153db` | 2026-09-05 | the previous image pin; **stale** for two-base LMKCDEY (21 to 37 percent team-width churn that `41709fbc` removed) until `METHODS=3 MAPS=1` is re-run under gcc |
-| single / libomp | 1 | clang-18 | GINX, LMKCDEY | `a0c3f2cd` | 2026-09-05 | no OpenMP region executes at one thread and the only commit between the two pins that is not scheduling (`e39eee84`) is keygen-only |
-| single / libgomp | 1 | gcc-14 | GINX, LMKCDEY | `a0c3f2cd` | 2026-09-05 | as above |
+| multi / libomp (default) | 8 | clang-18 | AP, GINX, LMKCDEY | `cb8bdcb6` | 2026-12-09 | all three methods are measured there: its A/B against `v1.6.1` moved two sets past 3 percent, and the native kernels it times were recompiled. Carried to the image's pin, `v1.6.2`, on the A/Bs in `COST_PIN_CONTAINS` |
+| multi / libgomp | 8 | gcc-14 | GINX, LMKCDEY | `238153db` | 2026-09-05 | not re-measured since; **stale** for two-base LMKCDEY (21 to 37 percent team-width churn that `41709fbc` removed) and for 64-bit words (the kernels recompiled at `cb8bdcb6`) until the arm is re-run under gcc |
+| single / libomp | 1 | clang-18 | GINX, LMKCDEY | `cb8bdcb6` | 2026-12-09 | re-measured with the default regime: the recompiled kernels run at one thread too, and its 64-bit-word cells moved 10 to 18 percent. Carried to `v1.6.2` with it |
+| single / libgomp | 1 | gcc-14 | GINX, LMKCDEY | `a0c3f2cd` | 2026-09-05 | not re-measured since; **stale** for 64-bit words, for the same reason |
 
 **AP is measured in the default regime only**, so its 18 cells against the
 others' 12. Anywhere else an AP candidate is *refused* rather than priced:
@@ -168,12 +179,14 @@ things the cells get wrong:
   rows still improving to the core count. A ranking for such a deployment needs
   cells measured there; the arm takes `THREADS=<n>`.
 - **n = 64 for LMKCDEY.** The `c3 * N / w` term does not scale with `n`, so at
-  n = 64 and high digit counts the fit over-predicts by 16 to 33 percent
-  against medians of 2.5 to 6 percent at n of 256 and above. Nothing shipped
-  or on any front has n below 256.
-- **Single slow rows.** Three (libomp) to five (libgomp) of the GINX and
-  LMKCDEY timings per regime are one 8-gate mean 18 to 46 percent above the fit, scattered in n and
-  d. The quoted tails include them.
+  n = 64 the fit is off by up to 38 percent under clang (under-predicting at
+  high digit counts, over-predicting at two digits) against medians of 2 to
+  5.5 percent at n of 256 and above. Nothing shipped or on any front has n
+  below 256.
+- **Single slow rows.** Under clang, at n of 256 and above, 4 of 480 GINX and
+  LMKCDEY timings at one thread and 9 of 480 at eight are one 8-gate mean 19
+  to 64 percent above the fit, scattered in n and d. Under gcc it is three to
+  five of 660, at 18 to 46 percent.
 
 ## The arm: `scripts/dse-arms/gatecost-regime.sh`
 
@@ -402,7 +415,48 @@ its numbers rest on:
   removed the libgomp cliff (a 4.8x, bimodal penalty at threads equal to
   cores) and made multi/libgomp LMKCDEY priceable.
 - `9e8045db` made the 32-bit key forms the library default.
-- `v1.6.1`, the image's pin, is the OpenFHE release tag (commit `b59e1f29`):
+- `v1.6.2`, the image's pin, changes nothing on a gate's path since `7234088c`.
+  The interleaved A/B over twelve repetitions reads 0.978 to 1.011 on the six
+  sets. The cells are carried.
+- `7234088c`, the pin before it, is the head of openfhe-development pull request
+  #1464 then: `bcea737b` plus a commit that lets every method keep q at a multiple
+  of 2N, with one modulus switch per gate after the inputs are summed, and
+  re-selects 84 rows at q = 8N. The accumulator and key-switch loops are
+  untouched. The interleaved A/B over twelve repetitions, on the older pin's
+  geometry since that library refuses q above 2N, reads 0.983 to 1.020 on the
+  six sets. The cells are carried.
+- `bcea737b`, the pin before it, is `a401c252` plus a commit that changes only
+  LMKCDEY rows and labels. The interleaved A/B over twelve repetitions reads
+  0.994 to 1.005 on all six sets. The cells are carried.
+- `a401c252`, the pin before it, is `dev` at `v1.6.1.1` plus the parameter table
+  this tool selected. No instruction changes in the gate path: the library's 21
+  OpenMP loop bodies and its NTT kernels are identical to `cb8bdcb6`'s. The
+  interleaved A/B over twelve repetitions, on the new rows' geometry, reads
+  STD128 0.998, STD128_3 0.991, STD192_4 1.032, STD128_LMKCDEY 1.009, STD128_AP
+  1.012 and STD128_3_AP 0.989. The cells are carried. STD192_4 is past 3 percent
+  on every repetition, and the effect is not the table's: timed in three images
+  on identical parameters, sets with a 28-bit Q (STD192, STD192_LMKCDEY,
+  LPF_STD256_4) run 3.4 to 6.1 percent slower from `v1.6.1.1` on, and sets with
+  26- and 27-bit Q 0.6 percent faster. The prime, the key forms and the gate
+  path's instructions are the same at both pins; the cause is code placement
+  (the i7-9700's JCC erratum): builds aligned with
+  `-mbranches-within-32B-boundaries` time the same at both pins. Until the cells
+  are re-measured, they read that much fast for 28-bit-Q sets.
+- `cb8bdcb6`, the image's pin 2026-12-09 to 2026-12-13, is the head of
+  openfhe-development `dev` then, 31 commits past `v1.6.1`. #1393 and #1396
+  recompile the native NTT and vector
+  kernels (10 of the library's 21 OpenMP loop bodies differ from `v1.6.1`'s),
+  and the interleaved A/B over twelve repetitions reads STD128 0.998, STD128_3
+  0.956, STD192_4 0.990, STD128_LMKCDEY 1.032, STD128_AP 1.011 and STD128_3_AP
+  0.993: two sets past 3 percent, so nothing is carried. Both clang regimes are
+  re-measured there. Against the cells they replace, at n = 1024 and three or
+  six gadget digits, the GINX and LMKCDEY 32-bit-word cells read 0.98 to 1.04
+  and the 64-bit-word cells 0.88 to 0.94 at 8 threads and 0.82 to 0.90 at one: the
+  64-bit path got faster, which is exactly the uneven shift a comparison of a
+  32-bit candidate against a 64-bit one cannot absorb. The two-base width term
+  re-reads 0.18 and 0.54 of `c2` on the 90 LMKCDEY maps (0.40 is kept), and the
+  GINX control stays flat in the coarse fraction.
+- `v1.6.1`, the image's pin for part of 2026-12-09, is the OpenFHE release tag (commit `b59e1f29`):
   `12858277` plus the 26 `dev` commits merged after it. For BinFHE those are
   formatting and documentation passes, a redirectable diagnostic stream, and a
   change to where a multi-input gate reads its plaintext modulus; the team-width
@@ -474,7 +528,7 @@ right for a saturating table; the 8-gate means the cells rest on carry that
 skew, which is why the tails are quoted.
 
 `COST_PIN_LACKS` lists scheduled upstream changes expected to move a method
-comparison. It is empty at `v1.6.1`; when it is not, every cross-method
+comparison. It is empty at the image's pin; when it is not, every cross-method
 report prints each entry as `pending:`. Key-layout changes do not appear there
 even when queued: they move key sizes and noise rather than gate times, and the
 key-layout flags track them instead

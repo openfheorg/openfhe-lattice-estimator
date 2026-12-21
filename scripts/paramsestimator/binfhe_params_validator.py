@@ -35,7 +35,7 @@ PARAM_SETS = [ "TOY", "TOY_MULTI_BASE", "MEDIUM", "STD128_AP",
                "SIGNED_MOD_TEST" ]
 BOOT_TECHS = { 1 : "AP", 2 : "GINX", 3 : "LMKCDEY" }
 
-def summarize(perf, noise, num_input, gate_us):
+def summarize(perf, noise, num_input, gate_us, in_var=0.0):
     """(noise stddev, noise mean, log2 failure probability, gate ms).
 
     The mean is here because sigma alone cannot show a per-key noise bias: it is
@@ -46,25 +46,32 @@ def summarize(perf, noise, num_input, gate_us):
     ctmodq      = int(perf["ctmodq"].strip().split(' ')[0])
 
     # same maths as the search itself, kept in one place: ptmod = 2*num_input
-    failures = h.get_decryption_failure(noise_stdev, 2*num_input, ctmodq, num_input)
+    failures = h.get_decryption_failure(noise_stdev, 2*num_input, ctmodq, num_input, in_var=in_var)
 
     return noise_stdev, fmean(noise), failures, "%.1fms" % (gate_us/1000.0)
 
-def run(opts, num_input, num_keys):
+def run(opts, num_input, num_keys, in_var=0.0):
     """Speed on the whole machine, noise across single-threaded processes."""
     gate_us, perf, binary = h.measure_speed(opts)
     _out, noise = h.measure_noise(opts, num_keys, per_proc_bytes=h._key_bytes(perf), binary=binary)
-    return summarize(perf, noise, num_input, gate_us)
+    return summarize(perf, noise, num_input, gate_us, in_var)
 
 def validator2(param_set, boot_tech, num_input, num_iters, num_keys = h.DEFAULT_NUM_KEYS):
     opts = [("-p", param_set), ("-t", boot_tech), ("-I", num_input), ("-i", num_iters)]
-    print((param_set, BOOT_TECHS[boot_tech], num_input, num_iters, num_keys), run(opts, num_input, num_keys))
+    in_var = 0.0
+    if int(boot_tech) == 3:
+        # the named row's n and secret distribution, from the library's own table
+        import dse_shipfit
+        row = dse_shipfit.shipped_params(strict=False)[param_set]
+        in_var = h.lmkcdey_input_var(boot_tech, row['n'], row['keydist'])
+    print((param_set, BOOT_TECHS[boot_tech], num_input, num_iters, num_keys),
+          run(opts, num_input, num_keys, in_var))
 
 def validator(dim_n, mod_q, dim_N, mod_logQ, mod_Qks, B_g, B_ks, B_rk, sigma, num_iters, secret_dist, boot_tech, num_input, num_keys = h.DEFAULT_NUM_KEYS):
     opts = [("-n", dim_n), ("-q", mod_q), ("-N", dim_N), ("-Q", mod_logQ), ("-k", mod_Qks),
             ("-g", B_g), ("-b", B_ks), ("-r", B_rk), ("-s", sigma), ("-i", num_iters),
             ("-d", secret_dist), ("-t", boot_tech), ("-I", num_input)]
-    print(opts, run(opts, num_input, num_keys))
+    print(opts, run(opts, num_input, num_keys, h.lmkcdey_input_var(boot_tech, dim_n, secret_dist)))
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(prog='binfhe_params_validator',

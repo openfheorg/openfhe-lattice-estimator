@@ -6,8 +6,10 @@ design (bootstrapping method, failure probability, security level) and it
 returns optimized parameter sets (lattice dimension, ciphertext modulus, digit
 sizes) with the bootstrapping runtime of each, predicted from calibrated cells
 and then measured for the sets that matter. Security is priced with
-the [Lattice Estimator](https://github.com/malb/lattice-estimator); noise,
-failure probability and gate cost are measured against a real OpenFHE build.
+the [Lattice Estimator](https://github.com/malb/lattice-estimator), by default
+under the MATZOV cost model of the 2024 HomomorphicEncryption.org guidelines;
+noise, failure probability and gate cost are measured against a real OpenFHE
+build.
 
 ## Quick start
 
@@ -84,22 +86,24 @@ Both share the security cache, the measurement harness and the noise model.
   binary's own failure count alongside sigma, because a gate can return a
   clean, low-noise encryption of the wrong bit.
 - **The failure probabilities in OpenFHE's parameter-set comments are this
-  tool's output, on 108 of the 112 rows.** At the pinned release the labels in
+  tool's output, on 109 of the 112 rows.** At the pinned release the labels in
   `BINFHE_PARAMSET_LIST` come from a measured, per-key certification, rounded
   toward zero from its pessimistic end, so reproducing one is a check and not a
-  coincidence. The four rows this work never searched (`TOY`,
-  `TOY_MULTI_BASE`, `MEDIUM`, `SIGNED_MOD_TEST`) keep their earlier labels, as
-  does any older OpenFHE release: those predate multi-key measurement, and a
-  disagreement with them is an output of this work.
+  coincidence: the 108 rows the search selected, and `MEDIUM`, which is not
+  searched but is measured the same way (2^-38.9 ± 0.4 over 32 keys, a label
+  of 2^-38). `TOY`, `TOY_MULTI_BASE` and `SIGNED_MOD_TEST` keep their earlier
+  labels, as does any older OpenFHE release: those predate multi-key
+  measurement, and a disagreement with them is an output of this work.
 
 ## The pin
 
-The image builds one pinned OpenFHE revision, the release tag `v1.6.1` (commit
-`b59e1f291965f14fbee5172cd83a20f5b856204f`). It appears in `Dockerfile` and
-twice in `docker-compose.yml`, and all three move together.
-At this pin the library's own parameter table is the re-selected table this
-tool produced, so the tools that read "the shipped sets" read this tool's output;
-the table the library shipped before it is kept in
+The image builds one pinned OpenFHE revision, the release tag `v1.6.2`. It
+appears in `Dockerfile` and twice in `docker-compose.yml`, and all three move
+together.
+At this pin the library's own parameter table is the table this tool selected
+under the `conservative` security model, so the tools that read "the shipped
+sets" read this tool's output; the 41-row table the library shipped before any
+re-selection is kept in
 `scripts/paramsestimator/fixtures/binfhecontext-238153db.cpp`.
 
 ```

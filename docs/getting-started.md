@@ -4,17 +4,18 @@ A cold start: nothing cached, nothing installed, no OpenFHE on the host. This is
 everything between `git clone` and a ranking you can trust, with the exact
 commands, including the one step most people skip (phase 6). Times are from an
 8-core i7-9700 with 62 GB of RAM; the outputs shown are what that machine
-prints at OpenFHE `v1.6.1`.
+prints at OpenFHE `v1.6.2`.
 
 ## What is already in the repo, and what you must produce
 
 You get these for free:
 
 - **Security boundaries.** `scripts/paramsestimator/dse_security_cache.json`
-  holds 2 037 priced dimensions over 26 curves, plus 169 priced security
-  boundaries on the 13 curves that have them, computed against
-  lattice-estimator `53da5982`. Hours of Sage work, already done, and the
-  legacy selector reads the same file. See [security.md](security.md).
+  holds 2 335 priced dimensions over 50 curves, plus 385 priced security
+  boundaries on the 37 curves that have them, computed against
+  lattice-estimator `53da5982` under both security models. Hours of Sage
+  work, already done, and the legacy selector reads the same file. See
+  [security.md](security.md).
 - **The noise model.** Pure arithmetic, validated against every production
   set. Hardware-independent. See [noise-model.md](noise-model.md).
 - **Cost cells** for four (thread mode, OpenMP runtime) regimes in
@@ -81,24 +82,23 @@ grep -n 'OPENFHE_REF[=:]' Dockerfile docker-compose.yml
 ```
 
 ```
-Dockerfile:186:ARG OPENFHE_REF=v1.6.1
-docker-compose.yml:16:        OPENFHE_REF: ${OPENFHE_REF:-v1.6.1}
-docker-compose.yml:29:    image: openfhe-lattice-estimator:${OPENFHE_REF:-v1.6.1}
+Dockerfile:36:ARG OPENFHE_REF=v1.6.2
+docker-compose.yml:16:        OPENFHE_REF: ${OPENFHE_REF:-v1.6.2}
+docker-compose.yml:29:    image: openfhe-lattice-estimator:${OPENFHE_REF:-v1.6.2}
 ```
 
-That release is the OpenFHE the image will build. It appears three times on
+That tag is the OpenFHE release the image will build. It appears three times on
 purpose: the Dockerfile default only applies to a plain `docker build`, compose
 always passes its own, and the third use makes the image tag track the ref.
 They move together or the tag lies. [image-and-pins.md](image-and-pins.md)
-names the commit the tag resolves to and explains why nothing older than
-`v1.6.0` will do.
+says what that release contains and explains why nothing older than `v1.6.0` will do.
 
 ## Phase 3: build the image
 
-The OpenFHE compile is under a minute at `MAKE_JOBS=8` (measured 47.1s on the
-machine above, 1m19s for the whole build), plus the 3 GB base-image pull and the
-apt layer the first time, which together dominate a genuinely first build (the
-apt layer alone took 5m28s there).
+The OpenFHE compile is about a minute at `MAKE_JOBS=8` (measured 66s on the
+machine above, 2m17s for the whole build with the apt layer), plus the 3 GB
+base-image pull the first time. The apt layer runs again whenever the pin
+changes, and took between 32 seconds and five and a half minutes there.
 
 ```
 MAKE_JOBS=8 docker compose build --progress=plain 2>&1 | tee build.log
@@ -126,14 +126,11 @@ Check them when it finishes:
 $ grep -E "compiler identification|NATIVE_SIZE:|pinned OpenFHE" build.log
 -- The CXX compiler identification is Clang 18.1.3
 -- NATIVE_SIZE:            64
-pinned OpenFHE: b59e1f291965f14fbee5172cd83a20f5b856204f  (grafted, HEAD) Merge pull request #1367 from openfheorg/dev
+pinned OpenFHE: f87b626a1445a139638313d32c58deedc9f0ee42  (grafted, HEAD) Merge pull request #1476 from openfheorg/dev
 $ docker images openfhe-lattice-estimator
 REPOSITORY                  TAG      SIZE
-openfhe-lattice-estimator   v1.6.1   6.86GB
+openfhe-lattice-estimator   v1.6.2   7.57GB
 ```
-
-The `pinned OpenFHE` line is the commit the tag resolved to; `b59e1f29` is
-`v1.6.1`.
 
 Those three lines are printed by the layers that produce them, so a **rebuild
 that hits the cache does not replay them** and only the `pinned OpenFHE` grep
@@ -309,30 +306,31 @@ modules
   ok      dse_shipfit
 
 installed OpenFHE
-  ok      b59e1f29  Merge pull request #1367 from openfheorg/dev
+  ok      f87b626a  Merge pull request #1476 from openfheorg/dev
   ok      the active regime's cells describe THIS library
-          measured at AP 238153db, GINX 238153db, LMKCDEY 41709fbc
-          carried: c4180d75 and 94229558 change key layout only, gate times measured unchanged at 1 and 8 threads; 94229558 -> 12858277 leaves the accumulator and key-switch loops unchanged (two per-gate guards, a keygen fold, serialization, the table itself); 12858277 -> v1.6.1 is formatting, documentation and #1348, loop bodies unchanged; gate-time A/B on this box for both moves in COST_PIN_CONTAINS
+          measured at AP cb8bdcb6, GINX cb8bdcb6, LMKCDEY cb8bdcb6
+          carried: cb8bdcb6 -> v1.6.2 changes the parameter table, the custom-logQ constants, the functional bootstraps, four prime-search helpers and adds one modulus switch per gate input (q above 2N); the accumulator and key-switch loops and the NTT kernels are untouched; gate-time A/B on this box in COST_PIN_CONTAINS
 
 cost model
   ok      12 of 12 (method, N, word) cells present
   ok      6 of 6 AP cells present (c3 there is the per-product cost)
-  note    2 LMKCDEY cells price numAutoKeys at zero gate cost: the term measured below the 125 us quantum (< 170 us/gate at w=10)
-  ok      GATE_COST: 1423 timings describing OpenFHE b59e1f29, clang-18 (libomp) (8 threads), multi, single-socket i7-9700, 8 cores, 1 NUMA node (2026-09-09)
-  measured at: AP 238153db (563 timings, 2026-09-07), GINX 238153db (330 timings, 2026-09-05), LMKCDEY 41709fbc (530 timings, 2026-09-09)
-  carried to b59e1f29: c4180d75 and 94229558 change key layout only, gate times measured unchanged at 1 and 8 threads; 94229558 -> 12858277 leaves the accumulator and key-switch loops unchanged (two per-gate guards, a keygen fold, serialization, the table itself); 12858277 -> v1.6.1 is formatting, documentation and #1348, loop bodies unchanged; gate-time A/B on this box for both moves in COST_PIN_CONTAINS
+  note    2 LMKCDEY cells price numAutoKeys at zero gate cost: the term measured below the 125 us quantum (< 335 us/gate at w=10)
+  ok      GATE_COST: 1348 timings describing OpenFHE f87b626a, clang-18 (libomp) (8 threads), multi, single-socket i7-9700, 8 cores, 1 NUMA node (2026-12-09)
+  measured at: AP cb8bdcb6 (709 timings, 2026-12-09), GINX cb8bdcb6 (319 timings, 2026-12-09), LMKCDEY cb8bdcb6 (320 timings, 2026-12-09)
+  carried to f87b626a: cb8bdcb6 -> v1.6.2 changes the parameter table, the custom-logQ constants, the functional bootstraps, four prime-search helpers and adds one modulus switch per gate input (q above 2N); the accumulator and key-switch loops and the NTT kernels are untouched; gate-time A/B on this box in COST_PIN_CONTAINS
   ok      regime multi /libgomp 12 cells, 660 timings (GINX, LMKCDEY)
-  ok      regime multi /libomp 24 cells, 1423 timings (AP, GINX, LMKCDEY)
+  ok      regime multi /libomp 24 cells, 1348 timings (AP, GINX, LMKCDEY)
   ok      regime single/libgomp 12 cells, 660 timings (GINX, LMKCDEY)
-  ok      regime single/libomp 12 cells, 660 timings (GINX, LMKCDEY)
-          not represented: many-core deployments ...
-          not represented: n = 64 for LMKCDEY ...
-          not represented: AP's tail, and its N=2048/w32 degeneracy ...
-          not represented: single slow rows ...
+  ok      regime single/libomp 12 cells, 440 timings (GINX, LMKCDEY)
+          not represented: many-core deployments. These cells stop at 8 threads on an 8-core box. At 238153db the LMKCDEY regions run at full digitsG2 width with equal team sizes, and LIB-59 measured them 6-11% faster than the capped pin at 36 threads with rows still improving to the core count -- gains an 8-thread cell cannot see. A ranking for a many-core deployment needs cells measured there (the arm takes THREADS=<n>).
+          not represented: n = 64 for LMKCDEY. Every cell's data now spans n = 64..N (gatecost-regime.sh, relative fit), but the linear form still cannot reach the bottom row: the c3*N/w automorphism term does not scale with n, so at n=64 the fit is off by up to 38% under clang (under-predicting at high digit counts, over-predicting at two digits) against medians of 2-5.5% at n >= 256. GINX has no such term and its n=64 rows sit within 8%, single slow rows aside. Nothing shipped or on any front has n < 256.
+          not represented: AP's tail. A few rows per AP cell sit 13-51% off the fit, scattered in n, digit count and refresh base rather than structured -- the same single-slow-row spread the other methods show, but wider because an AP gate runs hundreds of milliseconds so an 8-gate mean is more exposed to one hiccup. Medians are 2.3-4.6%, in line with LMKCDEY. Its c1 and per-product c3 trade against each other within a cell, so read their sum and do not extrapolate to product counts the three refresh bases did not visit.
+          not represented: single slow rows. Under clang at n >= 256, 4 of 480 GINX and LMKCDEY timings at one thread and 9 of 480 at eight are one 8-gate MEAN 19-64% above the fit, scattered in n and d: run-to-run spread, not a pattern. Under gcc, three to five of 660 at 18-46%.
 
 security boundaries
-  ok      26 keys, 2039 priced dimensions
+  ok      50 keys, 2335 priced dimensions
   ok      priced against estimator 53da5982597709ba0fdf94ea37a84d822310fd84
+  ok      security model in force: conservative (24 of the 50 keys)
 
 shipped-set table (dse_beats and the shipped-set controls read it from OpenFHE's source)
   ok      /opt/openfhe/share/openfhe-src/binfhecontext.cpp (112 sets)
@@ -359,14 +357,15 @@ entirely, it says that instead:
           build. ...
 ```
 
-which is the expected answer for the two single-thread regimes, and their table
-entry records why that is deliberate.
+which is the expected answer for the two gcc regimes (`238153db` at eight
+threads, `a0c3f2cd` at one); the clang regimes were measured at the pin.
 
 Read the cost-model block twice. The provenance line names the machine and the
 OpenFHE commit the timing constants were measured on. On the machine this page
 was written from they match the build; on yours they will not. A regime whose
 cells are knowingly behind the pin prints a `STALE` line saying what is stale
-(multi/libgomp's two-base LMKCDEY rows). Either way the message is the same:
+(the gcc regimes' 64-bit-word gate times, and multi/libgomp's two-base LMKCDEY
+rows). Either way the message is the same:
 **the timing constants are not yours yet.** Security and noise carry over,
 because they are arithmetic.
 
@@ -488,12 +487,12 @@ have to be built with the other compiler. Not through compose, which tags by
 `OPENFHE_REF` alone and would overwrite the clang image:
 
 ```
-docker build -t openfhe-lattice-estimator:v1.6.1-gcc \
-    --build-arg OPENFHE_REF=v1.6.1 --build-arg MAKE_JOBS=8 \
+docker build -t openfhe-lattice-estimator:v1.6.2-gcc \
+    --build-arg OPENFHE_REF=v1.6.2 --build-arg MAKE_JOBS=8 \
     --build-arg CC_BIN=gcc-14 --build-arg CXX_BIN=g++-14 .
 rm -rf build               # see below
 docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/workspace -w /workspace \
-    openfhe-lattice-estimator:v1.6.1-gcc \
+    openfhe-lattice-estimator:v1.6.2-gcc \
     bash scripts/dse-arms/recalibrate.sh recal-gcc
 ```
 

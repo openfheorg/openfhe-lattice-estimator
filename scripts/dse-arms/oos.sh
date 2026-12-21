@@ -22,9 +22,8 @@
 # shipped sets are. Same protocol as the original SHIPPED_COST: idle box,
 # 8 threads, boolean_estimate_time so keygen is separated from gate time.
 #
-# boolean_estimate_time takes no -G, so multi-base sets (the LPF family) are
-# excluded, and no -p, so parameters are passed explicitly. AP excluded: the
-# model refuses it.
+# Parameters are passed explicitly. Multi-base sets (the LPF family) and AP
+# sets are not in the list.
 set -u
 run() { local label=$1 build=$2 meth=$3; shift 3
   out=$($build/bin/boolean_estimate_time -n $1 -N $2 -q $3 -Q $4 -k $5 -b $6 -g $7 -t $meth -d $8 -a $9 2>&1)

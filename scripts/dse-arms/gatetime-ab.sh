@@ -62,6 +62,10 @@ fi
 NEW=$1; OLD=$2
 REPS=${REPS:-3}
 GEOM=${GEOM:-explicit}
+# The pin whose table resolves the explicit geometry: the newer one unless the
+# older library refuses its rows (q above 2N at 7234088c), when GEOM_REF=<OLD>
+# times the older rows at both pins instead.
+GEOM_REF=${GEOM_REF:-$NEW}
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 cd "$ROOT" || exit 2
@@ -91,17 +95,17 @@ for ref in "$NEW" "$OLD"; do
         exit 2; }
 done
 
-# The flags each set is timed with. Explicit geometry is resolved at the NEWER
-# pin's table, once, so both pins time identical parameters.
+# The flags each set is timed with. Explicit geometry is resolved at GEOM_REF's
+# table, once, so both pins time identical parameters.
 declare -A FLAGS
 if [[ "$GEOM" == "explicit" ]]; then
     rm -rf build
-    resolved=$(OPENFHE_REF=$NEW "${DC[@]}" run -T --rm --name "gtab_flags_${NEW:0:6}" estimator \
+    resolved=$(OPENFHE_REF=$GEOM_REF "${DC[@]}" run -T --rm --name "gtab_flags_${GEOM_REF:0:6}" estimator \
                    sage -python scripts/dse-tools/set_flags.py $SETS 2>&1 | grep '^set=')
     for st in $SETS; do
         s=${st%%:*}
         f=$(sed -n "s/^set=$s meth=[0-9]* flags=//p" <<<"$resolved" | head -1)
-        [[ -n "$f" ]] || { echo "gatetime-ab: could not resolve $s from the table at ${NEW:0:8}:" >&2
+        [[ -n "$f" ]] || { echo "gatetime-ab: could not resolve $s from the table at ${GEOM_REF:0:8}:" >&2
                            sed 's/^/    /' <<<"$resolved" >&2; exit 2; }
         FLAGS[$s]=$f
     done
@@ -114,7 +118,7 @@ gov=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || e
 case "$(cat /sys/devices/system/cpu/intel_pstate/no_turbo 2>/dev/null)" in
     1) turbo=off ;; 0) turbo=on ;; *) turbo=unknown ;;
 esac
-echo "gatetime-ab| new=$NEW old=$OLD reps=$REPS geometry=$GEOM order=interleaved governor=$gov turbo=$turbo"
+echo "gatetime-ab| new=$NEW old=$OLD reps=$REPS geometry=$GEOM geometry_pin=${GEOM_REF:0:8} order=interleaved governor=$gov turbo=$turbo"
 for st in $SETS; do s=${st%%:*}; echo "gatetime-ab| set=$s flags=${FLAGS[$s]}"; done
 
 missing=0

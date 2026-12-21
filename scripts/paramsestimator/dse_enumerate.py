@@ -197,9 +197,13 @@ def candidates(grid=None, method="GINX", key_dist=None,
                 # nothing.
                 if multi_base:
                     maps += [dict.fromkeys(pair) for pair in c.map_candidates(lqb, w)]
-                for q in g['q']:
-                    if q > 2 * N:
-                        continue                      # q | 2N is required by the embedding
+                # q above 2N (m.Q_OVER_2N): the library switches the summed input to 2N
+                # with zero-mean rounding. LMKCDEY takes only that q (no per-key offset);
+                # GINX and AP also keep the divisors of 2N, where AP's digits are fewer
+                q_above = m.Q_OVER_2N * 2 * N
+                qs = ((q_above,) if method == "LMKCDEY"
+                      else tuple(x for x in g['q'] if x <= 2 * N) + (q_above,))
+                for q in qs:
                     for lqks in g['log_q_ks']:
                         q_ks = 1 << lqks
                         if q_ks <= q:
@@ -222,7 +226,7 @@ def candidates(grid=None, method="GINX", key_dist=None,
                         # sharing a digit count with a smaller one is worse on
                         # noise, time and key size at once (dse_constraints).
                         # The set is q-dependent, hence inside this loop.
-                        brs = (c.ap_undominated_base_r(q, g.get('base_r'))
+                        brs = (c.ap_undominated_base_r(m.acc_modulus(q, N), g.get('base_r'))
                                if c.method_has_refresh_base(method) else (None,))
                         for bks in g['base_ks']:
                             for gm_shape in maps:
@@ -341,15 +345,13 @@ def remedy(reason, level=None, method=None, secret_dist='ternary', tolerance=0):
                 "      dse.py costfit cells.log --emit    (then scripts/dse-tools/apply_cells.py --merge)"
                 % {'AP': 1, 'GINX': 2, 'LMKCDEY': 3}.get(method, '1 2 3'))
     if reason == 'security (unpriced)':
-        return ("this dimension was never priced against the lattice estimator. "
-                "Price it (needs Sage):\n"
-                "      sage -python scripts/paramsestimator/dse_security.py price "
-                "--level %s --dist %s%s --tolerance %d\n"
-                "      sage -python scripts/paramsestimator/dse_security.py boundary "
-                "--level %s --dist %s%s --tolerance %d"
-                % (level or '<LEVEL>', secret_dist, ' --quantum' if quantum else '',
-                   tolerance, level or '<LEVEL>', secret_dist,
-                   ' --quantum' if quantum else '', tolerance))
+        args = "--level %s --dist %s%s --tolerance %d" % (
+            level or '<LEVEL>', secret_dist, ' --quantum' if quantum else '', tolerance)
+        return ("the security cache cannot decide this (dimension, modulus) pair: it is "
+                "outside what was priced. Extend it (needs Sage):\n"
+                "      sage -python scripts/paramsestimator/dse_security.py boundary --direct %s\n"
+                "      sage -python scripts/paramsestimator/dse_security.py price %s --dims <ring dimension>"
+                % (args, args))
     if reason in ('outside measured (N, logQ)', 'accumulator unidentified'):
         return ("the NOISE model has no calibration here, which a cost measurement "
                 "cannot fix. Designing and running the cells that would:\n"
@@ -381,7 +383,7 @@ def remedy(reason, level=None, method=None, secret_dist='ternary', tolerance=0):
 # Without it the frontier fills with candidates like n=32 at logQ=28 reporting
 # log2Pf of -12000: arithmetically fine, cryptographically meaningless.
 def security_ok(cand, level="STD128", secret_dist="ternary", source="table",
-                cache=None, model="standard", tolerance_bits=0):
+                cache=None, model=None, tolerance_bits=0):
     """None if the candidate is secure, else why not.
 
     TWO instances have to hold, and using the wrong modulus on the LWE side is easy:
@@ -391,13 +393,14 @@ def security_ok(cand, level="STD128", secret_dist="ternary", source="table",
                                             switching key AT q_KS, not at q
 
     source="table" uses paramstable's interpolated rows; source="estimator" uses
-    the cached lattice-estimator boundary. The two disagree by -4 to +16 bits (see
-    dse_security), so which one is in force is a result-changing choice and is
-    reported rather than assumed.
+    the cached lattice-estimator boundary. The two disagree (by -4 to +16 bits
+    under `standard`; docs/security.md), so which one is in force is a
+    result-changing choice and is reported rather than assumed.
 
     'security (unpriced)' is returned, distinctly from 'security (estimator)',
-    where the estimator has no entry for that dimension. Collapsing the two would
-    let a coverage gap read as a security finding.
+    where neither a priced entry nor the priced boundaries decide the pair
+    (dse_security.certified_bounds). Collapsing the two would let a coverage gap
+    read as a security finding.
 
     `tolerance_bits` is how far below nominal a level may certify, and it only
     applies to source="estimator" -- the table has no notion of it. It matters more
@@ -408,10 +411,11 @@ def security_ok(cand, level="STD128", secret_dist="ternary", source="table",
     one is meaningless. It stays 0 by DEFAULT anyway: whether 127 bits satisfies
     "STD128" is a policy question, and dse_security says the same.
     """
+    model = model or sec.active_model()
     if source == "table":
-        if log2(cand['q_ks']) > max_logq(cand['n'], level, secret_dist):
+        if log2(cand['q_ks']) > max_logq(cand['n'], level, secret_dist, model):
             return 'security (table)'
-        if cand['log_q_big'] > max_logq(cand['N'], level, secret_dist):
+        if cand['log_q_big'] > max_logq(cand['N'], level, secret_dist, model):
             return 'security (table)'
         return None
 
@@ -419,17 +423,18 @@ def security_ok(cand, level="STD128", secret_dist="ternary", source="table",
     # cost model.
     quantum = level.endswith('Q')
     for dim, lq in ((cand['n'], log2(cand['q_ks'])), (cand['N'], cand['log_q_big'])):
-        b = sec.max_logq_certified(dim, level, secret_dist, model, quantum, cache=cache,
-                                   tolerance_bits=tolerance_bits)
-        if b is None:
-            return 'security (unpriced)'
-        if lq > b:
+        lo, hi = sec.certified_bounds(dim, level, secret_dist, model, quantum, cache=cache,
+                                      tolerance_bits=tolerance_bits)
+        if lo is not None and lq <= lo:
+            continue
+        if hi is not None and lq > hi:
             return 'security (estimator)'
+        return 'security (unpriced)'
     return None
 
 
 def prune(cand, q_big=None, level="STD128", secret_dist="ternary",
-          sec_source="table", sec_cache=None, sec_model="standard",
+          sec_source="table", sec_cache=None, sec_model=None,
           sec_tolerance=0, w32_needs_hybrid=False, extrapolate_n=None):
     """None if the candidate survives, else the reason it did not.
 
@@ -457,7 +462,7 @@ def prune(cand, q_big=None, level="STD128", secret_dist="ternary",
     if c.method_has_refresh_base(cand['method']):
         if cand.get('base_r') is None:
             return 'AP without baseR'
-        if not c.ap_base_r_ok(cand['q'], cand['base_r']):
+        if not c.ap_base_r_ok(m.acc_modulus(cand['q'], cand['N']), cand['base_r']):
             return 'AP baseR out of range'
     for b in gm:
         if not c.gadget_width_ok(cand['log_q_big'], b, cand['word_size']):
@@ -533,7 +538,8 @@ def evaluate(cand, keys=8, samples_per_key=200):
         return None
 
     shares = m.variance_shares(*a, **kw)
-    log2pf = m.log2_pf(sigma, cand['inputs'], cand['q'])
+    shift  = m.input_shift(cand['method'], cand['n'], cand['key_dist'], q=cand['q'], N=cand['N'])
+    log2pf = m.log2_pf(sigma, cand['inputs'], cand['q'], **shift)
     band   = m.log2pf_band(log2pf, shares, keys=keys, samples_per_key=samples_per_key)
     # The statistic certification will actually decide on. `log2pf` is the MEAN
     # key; a deployment runs one key and `certify` accepts on the 0.9 quantile,
@@ -542,7 +548,7 @@ def evaluate(cand, keys=8, samples_per_key=200):
     # 5.4 bits short of their target while every one of them had a predicted
     # log2Pf that cleared it. Note the sign: log2Pf is negative and worse means
     # LARGER, so the penalty is added.
-    penalty = m.quantile_penalty(sigma, cand['inputs'], cand['q'])
+    penalty = m.quantile_penalty(sigma, cand['inputs'], cand['q'], **shift)
     log2pf_cert = log2pf + penalty
 
     # Refuse rather than extrapolate. GATE_COST covers only the (method, N,
@@ -937,9 +943,22 @@ def refine_maps(front, evaluate_fn, target, quantile_budget=True,
 
 
 KEY_CAP_LAMBDA = 2.0
+# Rows scoring within this fraction of the best are one speed to the cost model
+# (its cells fit to 2-6%); among them the least key material wins. 0 turns it off.
+KEY_TIE_BAND = 0.01
 
 
-def key_cap_policy(frontier, cap_bytes, lam=KEY_CAP_LAMBDA, hard=False):
+def _least_key(rows, score, band):
+    """The least-key row within `band` of the best score; the best score at band 0."""
+    if not band:
+        return min(rows, key=lambda r: (score(r), r['key_bytes']))
+    best = min(score(r) for r in rows)
+    near = [r for r in rows if score(r) <= best * (1.0 + band)]
+    return min(near, key=lambda r: (r['key_bytes'], score(r)))
+
+
+def key_cap_policy(frontier, cap_bytes, lam=KEY_CAP_LAMBDA, hard=False,
+                   tie_band=KEY_TIE_BAND):
     """Key material is free up to a cap and priced at a stated exchange rate beyond it.
 
     Carlo's framing (2026-09-09): up to a certain level key size does not matter
@@ -967,28 +986,32 @@ def key_cap_policy(frontier, cap_bytes, lam=KEY_CAP_LAMBDA, hard=False):
     either took the least-key row beyond the cap, which sent eight AP cells to
     rows 88 to 240 percent slower for a few GiB.)
 
+    Free is not the same as preferred: among rows within `tie_band` of the best
+    score the least key material wins (`_least_key`).
+
     Returns (pick, over_cap); over_cap is True when the pick exceeds the cap.
     """
     eligible = [r for r in frontier
                 if r['net_margin'] > 0 and not r.get('ks_noise_unmeasured')]
     if not eligible:
         return None, False
+    gate = lambda r: r['gate_us']
     under = [r for r in eligible if r['key_bytes'] <= cap_bytes]
     if hard and under:
-        return min(under, key=lambda r: (r['gate_us'], r['key_bytes'])), False
+        return _least_key(under, gate, tie_band), False
     if lam == float('inf'):
-        pool = under or eligible
-        return (min(pool, key=lambda r: (r['gate_us'], r['key_bytes'])) if under
-                else min(pool, key=lambda r: (r['key_bytes'], r['gate_us']))), not under
+        return (_least_key(under, gate, tie_band) if under
+                else min(eligible, key=lambda r: (r['key_bytes'], r['gate_us']))), not under
 
     def score(r):
         return r['gate_us'] * (1.0 + lam * max(0.0, r['key_bytes'] / float(cap_bytes) - 1.0))
-    pick = min(eligible, key=lambda r: (score(r), r['key_bytes']))
+    pick = _least_key(eligible, score, tie_band)
     return pick, pick['key_bytes'] > cap_bytes
 
 
-def default_policy(frontier):
-    """Fastest whose margin exceeds its own uncertainty; ties broken on key size.
+def default_policy(frontier, tie_band=KEY_TIE_BAND):
+    """Least key material within `tie_band` of the fastest row whose margin
+    exceeds its own uncertainty.
 
     A single replaceable function on purpose. This one encodes a deployment that
     cares about gate time first -- swap it for one that weights key material and
@@ -998,7 +1021,28 @@ def default_policy(frontier):
                 if r['net_margin'] > 0 and not r.get('ks_noise_unmeasured')]
     if not eligible:
         return None
-    return min(eligible, key=lambda r: (r['gate_us'], r['key_bytes']))
+    return _least_key(eligible, lambda r: r['gate_us'], tie_band)
+
+
+def extrapolated_grid(grid, extrapolate_n, extrapolate_only=False):
+    """`grid` with one ring dimension past the measured range, and the q it unlocks."""
+    # Opt-in, and additive: the measured dimensions stay in the grid, so a
+    # candidate at N=4096 competes against the ones the model has measured
+    # rather than replacing them.
+    # extrapolate_only: that dimension alone, for a table whose measured
+    # dimensions were already searched (`table repick --merge` joins the two)
+    g_n = tuple(sorted(set(() if extrapolate_only
+                           else (grid or {}).get('N', DEFAULT_GRID['N']))
+                       | {int(extrapolate_n)}))
+    # And the ciphertext modulus it unlocks. q is capped at 2N by the
+    # embedding (candidates() drops the rest), so the grid's largest q was
+    # 4096 only because its largest N was 2048 -- leaving every candidate at
+    # N=4096 stuck at HALF the modulus that dimension allows. That cap, not
+    # the ring dimension, is what holds the failure probability up: q is the
+    # window the accumulated noise has to stay inside.
+    g_q = tuple(sorted(set((grid or {}).get('q', DEFAULT_GRID['q']))
+                       | {2 * int(extrapolate_n)}))
+    return dict(grid or {}, N=g_n, q=g_q)
 
 
 # --------------------------------------------------------------------------
@@ -1009,7 +1053,7 @@ def run(target, method="GINX", key_dist=None, grid=None,
         word_size=None, multi_base=False, security_hook=None, limit=None,
         level="STD128", sec_source="table", sec_tolerance=0,
         quantile_budget=True, refine=True, autokeys_grid=False, boundary=True,
-        dropped_ks=(0,), extrapolate_n=None):
+        dropped_ks=(0,), extrapolate_n=None, extrapolate_only=False):
     sec_cache = sec.load() if sec_source == "estimator" else None
     sec_model = sec.active_model()
     counts = dict.fromkeys(PRUNE_REASONS, 0)
@@ -1037,20 +1081,7 @@ def run(target, method="GINX", key_dist=None, grid=None,
         if extra:
             grid = dict(grid or {}, extra_n=tuple(sorted(extra)))
     if extrapolate_n is not None:
-        # Opt-in, and additive: the measured dimensions stay in the grid, so a
-        # candidate at N=4096 competes against the ones the model has measured
-        # rather than replacing them.
-        g_n = tuple(sorted(set((grid or {}).get('N', DEFAULT_GRID['N']))
-                           | {int(extrapolate_n)}))
-        # And the ciphertext modulus it unlocks. q is capped at 2N by the
-        # embedding (candidates() drops the rest), so the grid's largest q was
-        # 4096 only because its largest N was 2048 -- leaving every candidate at
-        # N=4096 stuck at HALF the modulus that dimension allows. That cap, not
-        # the ring dimension, is what holds the failure probability up: q is the
-        # window the accumulated noise has to stay inside.
-        g_q = tuple(sorted(set((grid or {}).get('q', DEFAULT_GRID['q']))
-                           | {2 * int(extrapolate_n)}))
-        grid = dict(grid or {}, N=g_n, q=g_q)
+        grid = extrapolated_grid(grid, extrapolate_n, extrapolate_only)
     for cand in candidates(grid, method, key_dist, word_size, multi_base,
                            autokeys_grid=autokeys_grid, dropped_ks=dropped_ks):
         total += 1
@@ -1156,7 +1187,7 @@ def _fmt_bytes(b):
 
 
 def report(target, total, counts, kept, explain=False, level=None, method=None,
-           tolerance=0, limit=None):
+           tolerance=0, limit=None, tie_band=KEY_TIE_BAND):
     print("grid: %d candidates enumerated%s"
           % (total, "  (TRUNCATED at --limit %d)" % limit if limit else ""))
     print("pruned in closed form, by reason:")
@@ -1217,9 +1248,10 @@ def report(target, total, counts, kept, explain=False, level=None, method=None,
                  r['n'], r['q'], r['log_q_big'], int(log2(r['q_ks'])), r['base_ks'], gm,
                  r['log2pf'], r['band'], r['net_margin'], " ".join(flags)))
 
-    pick = default_policy(front)
-    print("\npolicy (fastest with margin exceeding its own uncertainty, "
-          "ties on key size):")
+    pick = default_policy(front, tie_band)
+    print("\npolicy (%s whose margin exceeds its own uncertainty):"
+          % ("least key within %g%% of the fastest" % (100 * tie_band) if tie_band
+             else "fastest"))
     if pick is None:
         print("  NOTHING QUALIFIES. Every frontier candidate's margin is inside its own")
         print("  model uncertainty, so none can be claimed to beat the target. Tightening")
@@ -1316,9 +1348,9 @@ if __name__ == '__main__':
                     help='security level for the table prefilter')
     ap.add_argument('--security', default='table', choices=('table', 'estimator'),
                     dest='sec_source',
-                    help='table: paramstable rows (fast, disagrees with the estimator by '
-                         '-4 to +16 bits). estimator: cached lattice-estimator boundaries, '
-                         'filled by `dse_security.py price`.')
+                    help='table: paramstable rows (fast, and not the estimator\'s answer). '
+                         'estimator: cached lattice-estimator boundaries, '
+                         'filled by `dse_security.py price` and `boundary`.')
     ap.add_argument('--tolerance', type=int, default=0, dest='sec_tolerance',
                     help='bits below nominal the level may certify (estimator '
                          'source only). 0 rejects 31 of the 41 shipped sets, so '

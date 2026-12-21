@@ -221,5 +221,6 @@ above it is then about sigma alone.
 
 Every set measured so far carries a failure count of zero: the 45 sets of the table the
 library shipped before the re-selection (2026-09-01, including the three with
-`modKS = PRIME` where `q_KS := Q`, a path nothing else exercises) and the 848
-runs of the 2026-09-08 parameter table.
+`modKS = PRIME` where `q_KS := Q`, a path nothing else exercises), the 848
+runs of the 2026-09-08 parameter table, and the 1 195 runs behind the table
+the library ships now (968 on its final rows, 227 on picks it replaced).

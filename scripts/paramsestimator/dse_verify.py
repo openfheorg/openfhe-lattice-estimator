@@ -59,7 +59,7 @@ Z_90 = 1.2816
 QUANTILE_SE_FACTOR = 1.7
 
 
-def log2pf_sensitivity(sigma, inputs, q):
+def log2pf_sensitivity(sigma, inputs, q, **shift):
     """|d log2Pf / d ln sigma|, exactly, by central difference.
 
     The obvious linearization is 2*|log2Pf|: log2Pf = log2(erfcx(x)) - x^2*log2(e)
@@ -73,11 +73,12 @@ def log2pf_sensitivity(sigma, inputs, q):
     "the scatter is not visible" when the arithmetic did the hiding.
     """
     h = sigma * 1e-6
-    d = (m.log2_pf(sigma + h, inputs, q) - m.log2_pf(sigma - h, inputs, q)) / (2 * h)
+    d = (m.log2_pf(sigma + h, inputs, q, **shift)
+         - m.log2_pf(sigma - h, inputs, q, **shift)) / (2 * h)
     return abs(d * sigma)
 
 
-def per_key_log2pf(keys, inputs, q):
+def per_key_log2pf(keys, inputs, q, **shift):
     """log2Pf for each key, from that key's own sigma AND its own realised bias.
 
     `keys` is a list of (sigma, mean). The mean is the key's realised offset: the
@@ -87,15 +88,17 @@ def per_key_log2pf(keys, inputs, q):
     |bias| deliberately: an offset helps on one side of the decision boundary and
     hurts on the other, and the failure probability is set by the side it hurts.
     """
-    return [m.log2_pf(sd, inputs, q, bias=abs(mean)) for sd, mean in keys]
+    return [m.log2_pf(sd, inputs, q, bias=abs(mean), **shift) for sd, mean in keys]
 
 
-def certify(keys, inputs, q, quantile=0.9, samples_per_key=None):
+def certify(keys, inputs, q, quantile=0.9, samples_per_key=None, **shift):
     """Certified log2Pf and its uncertainty, from per-key measurements.
 
     Returns (certified, uncertainty_bits, detail). `certified` is the quantile of
     the per-key distribution, estimated parametrically from the mean and spread
-    rather than as an order statistic so it degrades gracefully at small K.
+    rather than as an order statistic so it degrades gracefully at small K. Where
+    keys also differ in input offset (`shift`, LMKCDEY) it is one quantile over
+    the offset's known distribution and the measured spread together.
 
     THE OBSERVED SPREAD IS NOT THE PER-KEY SCATTER, and treating it as one made
     this stage measure its own noise. Each key's sigma carries a sampling error of
@@ -120,14 +123,14 @@ def certify(keys, inputs, q, quantile=0.9, samples_per_key=None):
     """
     if len(keys) < 2:
         raise ValueError("need at least 2 keys to estimate a spread, got %d" % len(keys))
-    pf = per_key_log2pf(keys, inputs, q)
+    pf = per_key_log2pf(keys, inputs, q, **shift)
     K = len(pf)
     mean_pf = sum(pf) / K
     obs = sqrt(sum((x - mean_pf) ** 2 for x in pf) / (K - 1))
 
     if samples_per_key:
         mean_sd = sum(sd for sd, _ in keys) / K
-        samp = log2pf_sensitivity(mean_sd, inputs, q) / sqrt(2.0 * samples_per_key)
+        samp = log2pf_sensitivity(mean_sd, inputs, q, **shift) / sqrt(2.0 * samples_per_key)
     else:
         samp = 0.0
     resid = obs * obs - samp * samp
@@ -147,10 +150,27 @@ def certify(keys, inputs, q, quantile=0.9, samples_per_key=None):
         scatter_assumed = False
     else:
         spread = log2pf_sensitivity(mean_sd if samples_per_key else sum(sd for sd, _ in keys) / K,
-                                    inputs, q) * m.KEY_SCATTER_BOUND
+                                    inputs, q, **shift) * m.KEY_SCATTER_BOUND
         scatter_assumed = True
 
-    certified = mean_pf + Z_90 * spread
+    # Keys also differ in input offset under LMKCDEY (m.input_shift): one quantile
+    # over the offset and the measured scatter together, not one of each.
+    offset_sd = shift.get('in_offset_sd', 0.0)
+    if offset_sd > 0.0:
+        mean_sd = sum(sd for sd, _ in keys) / K
+        mean_bias = sum(abs(b) for _, b in keys) / K
+        x_ref = m._boundary_x(mean_sd, inputs, q, bias=mean_bias, **shift)
+        a = offset_sd / sqrt(2.0 * (inputs * mean_sd * mean_sd + shift.get('in_var', 0.0)))
+        z_ref = shift.get('in_offset', 0.0) / offset_sd
+
+        def quantile_at(sp):
+            return m.key_quantile(mean_pf, sp, x_ref, a, z_ref, Z_90)
+        certified = quantile_at(spread)
+        spread_weight = ((quantile_at(1.01 * spread) - quantile_at(0.99 * spread))
+                         / (0.02 * spread)) if spread > 1e-9 else Z_90
+    else:
+        certified = mean_pf + Z_90 * spread
+        spread_weight = Z_90
 
     # Uncertainty on the quantile. Two parts:
     #  - the mean itself, whose standard error is obs/sqrt(K);
@@ -161,7 +181,7 @@ def certify(keys, inputs, q, quantile=0.9, samples_per_key=None):
     se_mean = obs / sqrt(K)
     se_var = sqrt(2.0 / (K - 1)) * (obs * obs)
     se_spread = se_var / (2.0 * spread) if spread > 1e-9 else se_var / (2.0 * max(obs, 1e-9))
-    q_se = sqrt(se_mean ** 2 + (Z_90 * se_spread) ** 2)
+    q_se = sqrt(se_mean ** 2 + (spread_weight * se_spread) ** 2)
 
     detail = dict(keys=K, mean_log2pf=mean_pf, spread=spread, observed_spread=obs,
                   sampling_spread=samp, deconvolved=deconvolved, scatter_assumed=scatter_assumed,
@@ -172,7 +192,7 @@ def certify(keys, inputs, q, quantile=0.9, samples_per_key=None):
 
 
 def decide(keys, inputs, q, target, quantile=0.9, samples_per_key=None,
-           model_band=0.0):
+           model_band=0.0, **shift):
     """'pass', 'fail' or 'more keys', with the numbers behind it.
 
     The rule is two-sided on purpose:
@@ -191,7 +211,7 @@ def decide(keys, inputs, q, target, quantile=0.9, samples_per_key=None,
     to land on one side is what makes the escalation terminate honestly rather than
     at the first favourable draw.
     """
-    certified, q_se, detail = certify(keys, inputs, q, quantile, samples_per_key)
+    certified, q_se, detail = certify(keys, inputs, q, quantile, samples_per_key, **shift)
     # `model_band` is for a candidate whose log2Pf is still a PREDICTION. A
     # measured candidate's uncertainty is the measurement's (q_se, which now
     # includes the scatter floor above); adding the model's prediction error on
@@ -300,18 +320,18 @@ def command(cand, samples, build=None):
 _KV = re.compile(r'(\w+)=(\S+)')
 
 
-def read_keys(path, label=None):
+def read_keys(path, label=None, keep=None):
     """Per-key (sigma, mean) from a verification log.
 
     Accepts the runner's `record|` lines, one per key. `label` selects one
-    candidate's rows where a log holds several.
+    candidate's rows where a log holds several; `keep(fields)` can refuse a record.
     """
     out = {}
     for line in open(path):
         if not line.startswith('record|'):
             continue
         d = dict(_KV.findall(line))
-        if d.get('sigma') in (None, 'NA'):
+        if d.get('sigma') in (None, 'NA') or (keep and not keep(d)):
             continue
         k = d.get('label') or d.get('set') or 'candidate'
         out.setdefault(k, []).append((float(d['sigma']), float(d.get('mean', 0.0))))
@@ -320,7 +340,23 @@ def read_keys(path, label=None):
     return out
 
 
-def read_failures(path):
+def read_shifts(path):
+    """Per-candidate input_shift() keywords, from each record's method, n and keydist."""
+    out = {}
+    for line in open(path):
+        if not line.startswith('record|'):
+            continue
+        d = dict(_KV.findall(line))
+        k = d.get('label') or d.get('set') or 'candidate'
+        if k in out or 'n' not in d:
+            continue
+        method = {'1': 'AP', '2': 'GINX', '3': 'LMKCDEY'}.get(d.get('method'), 'GINX')
+        out[k] = m.input_shift(method, int(d['n']), d.get('keydist') or 'UNIFORM_TERNARY',
+                               q=d.get('q'), N=d.get('N'))
+    return out
+
+
+def read_failures(path, keep=None):
     """{label: (wrong answers, rows carrying the count, rows without it)}.
 
     Sigma is a statement about the noise distribution, not about whether the
@@ -335,7 +371,7 @@ def read_failures(path):
         if not line.startswith('record|'):
             continue
         d = dict(_KV.findall(line))
-        if d.get('sigma') in (None, 'NA'):
+        if d.get('sigma') in (None, 'NA') or (keep and not keep(d)):
             continue
         k = d.get('label') or d.get('set') or 'candidate'
         tot, have, miss = out.get(k, (0, 0, 0))
@@ -353,14 +389,15 @@ def report(groups, inputs, q, target, samples_per_key=None, model_band=0.0,
           % ("candidate", "keys", "mean", "spread*", "certified", "+-unc", "margin", "verdict"))
     print("(* spread is DECONVOLVED: the harness's own sampling error removed)")
     fails = read_failures(log) if log else {}
+    shifts = read_shifts(log) if log else {}
     rc = 0
     for name, keys in sorted(groups.items()):
         if len(keys) < 2:
             print("%-22s %-5d (need >= 2 keys)" % (name, len(keys)))
             rc = 1
             continue
-        verdict, d = decide(keys, inputs, q, target,
-                            samples_per_key=samples_per_key, model_band=model_band)
+        verdict, d = decide(keys, inputs, q, target, samples_per_key=samples_per_key,
+                            model_band=model_band, **shifts.get(name, {}))
         wrong, have, miss = fails.get(name, (0, 0, 0))
         if wrong:
             # No margin in bits survives a gate that decrypts incorrectly, so

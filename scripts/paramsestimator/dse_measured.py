@@ -16,7 +16,7 @@ Reproduce with:
 # Shipped-set noise, -i 400 -K 6, 2-input OR. Pooled sigma over 6 keys.
 # Taken on the table OpenFHE shipped BEFORE this tool re-selected it, so the
 # log2Pf in the enum comments beside those rows predates multi-key measurement
-# and is not a target. (At the current pin the comments on the 105 re-selected
+# and is not a target. (At the current pin the comments on the 108 selected
 # rows are this tool's own certifications instead, but these measurements are
 # not of those rows.) Recorded here for contrast only.
 # --------------------------------------------------------------------------
@@ -30,29 +30,29 @@ Reproduce with:
 # library changes again shows up as LIVE TABLE DIFFERS and the entry must be
 # re-baselined, never silently re-pointed.
 #
-# Measured at 12858277, 2026-09-15, plans/control-rebaseline.cmds: -p <SET>, -i 2400,
+# Measured at 7234088c, 2026-12-15, plans/control-rebaseline.cmds: -p <SET>, -i 2400,
 # -K 6, two arms per set (64-bit and 32-bit key forms, which agreed within
-# |z| <= 2.1 including per-key scatter), sigma pooled over the two arms. These
-# four are certified rows of the 108-row table AS THE LIBRARY SHIPS THEM; three
-# of them moved one gadget-map position when that table replaced the f3944448
-# rows, which is what the previous baseline was measured on and why it was
-# re-measured rather than re-pointed (scripts/dse-tools/control_rebaseline.py).
+# |z| <= 1.2 including per-key scatter), sigma pooled over the two arms. These
+# four are certified rows of the 108-row table AS THE LIBRARY SHIPS THEM
+# (scripts/dse-tools/control_rebaseline.py writes this block). All four were
+# measured in one plan at 7234088c; STD128_LMKCDEY and STD128_AP are its new
+# rows at q = 8N, STD128 and STD256Q are unchanged since a401c252.
 # --------------------------------------------------------------------------
-CONTROL_PIN = "12858277"
-CONTROL_MEASURED = "2026-09-15"
+CONTROL_PIN = "7234088c"
+CONTROL_MEASURED = "2026-12-15"
 CONTROL = {
-    "STD128": dict(method="GINX", sigma=18.4051, samples=28800,
-        params=dict(N=1024, n=554, q=2048, logQ=27, qks=32768, bks=256, brk=64, autokeys=10,
-                    keydist='UNIFORM_TERNARY', sigma=3.19, gmap={128: 303, 512: 251})),
-    "STD128_LMKCDEY": dict(method="LMKCDEY", sigma=18.3310, samples=28800,
-        params=dict(N=1024, n=554, q=2048, logQ=27, qks=32768, bks=256, brk=64, autokeys=40,
-                    keydist='UNIFORM_TERNARY', sigma=3.19, gmap={512: 552, 16384: 2})),
-    "STD128_AP": dict(method="AP", sigma=18.5418, samples=28800,
-        params=dict(N=1024, n=554, q=2048, logQ=27, qks=32768, bks=256, brk=128, autokeys=10,
-                    keydist='UNIFORM_TERNARY', sigma=3.19, gmap={128: 10, 512: 544})),
-    "STD256Q": dict(method="GINX", sigma=37.1257, samples=28800,
-        params=dict(N=2048, n=1169, q=4096, logQ=26, qks=32768, bks=256, brk=64, autokeys=10,
-                    keydist='UNIFORM_TERNARY', sigma=3.19, gmap={32: 173, 64: 996})),
+    "STD128": dict(method="GINX", sigma=18.5164, samples=28800,
+        params=dict(N=1024, n=570, q=2048, logQ=26, qks=32768, bks=32, brk=64, autokeys=10,
+                    keydist='UNIFORM_TERNARY', sigma=3.19, gmap={128: 534, 512: 36})),
+    "STD128_LMKCDEY": dict(method="LMKCDEY", sigma=64.3572, samples=28800,
+        params=dict(N=1024, n=570, q=8192, logQ=26, qks=32768, bks=32, brk=64, autokeys=40,
+                    keydist='UNIFORM_TERNARY', sigma=3.19, gmap={128: 372, 512: 198})),
+    "STD128_AP": dict(method="AP", sigma=49.6011, samples=28800,
+        params=dict(N=1024, n=488, q=8192, logQ=28, qks=32768, bks=256, brk=128, autokeys=10,
+                    keydist='GAUSSIAN', sigma=3.19, gmap={128: 298, 1024: 190})),
+    "STD256Q": dict(method="GINX", sigma=37.2851, samples=28800,
+        params=dict(N=2048, n=1206, q=4096, logQ=26, qks=32768, bks=256, brk=64, autokeys=10,
+                    keydist='UNIFORM_TERNARY', sigma=3.19, gmap={32: 234, 64: 972})),
 }
 
 # The five sets the control used before the library's table became this tool's

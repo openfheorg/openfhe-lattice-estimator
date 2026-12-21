@@ -67,7 +67,7 @@ next to the check in `dse_constraints.py` and `dse_enumerate.prune`.
    no accumulator term to evaluate.
 9. **security.** The expensive one, so it runs last among the correctness
    gates: certified boundary from the cache, both LWE instances (`q_KS` at
-   dimension `n`, `Q` at dimension `N`). A dimension that was never priced is
+   dimension `n`, `Q` at dimension `N`). A pair the cache cannot decide is
    refused, not assumed fine ([security.md](security.md)).
 10. **predicted saturated.** Predicted noise so large that the decryption
     window closes; the gate would be unreliable regardless of speed.
@@ -319,8 +319,8 @@ as a knapsack, shape the move. Their Theorems 4.1 and 4.2 prove the optimal
 heterogeneous map has exactly two bases and that they are *adjacent*: cost
 grows linearly in the digit count while noise falls geometrically, so the
 cost-per-noise ratio is smallest between neighbours. Every winning map seen here
-obeys it, including OpenFHE's shipped `{128:547, 512:9}`. One reading matters:
-their "d and d+1" assumes every digit length is available, and with
+obeys it, including the pre-re-selection table's `{128:547, 512:9}`. One
+reading matters: their "d and d+1" assumes every digit length is available, and with
 power-of-two bases the achievable counts at logQ 26 are 26, 13, 9, 7, 6, 5, 4,
 3, 2 -- so bases 2, 4 and 8 have no d+1 neighbour, and a literal reading refined
 nothing there and lost a cell. `adjacent_pairs` therefore means neighbours in
@@ -333,7 +333,7 @@ in one, faster in 104 and slower in none.
 Because the refinement works on a *frontier* rather than a grid, a table whose
 selection rule or cost cells have changed does not need a new search. `dse.py
 table repick --dir T --out-dir T2` re-prices every stored frontier row under
-the current model, refines it, and picks: 108 cells in about two minutes
+the current model, refines it, and picks: 108 cells in about thirteen minutes
 against three hours for the search, and on the tables checked so far it agrees
 with a fresh search on 103 to 105 of 105 cells. Its caveat is recorded in the
 manifest as `repicked_from`: a stored front is the non-dominated set under the
@@ -375,6 +375,16 @@ the cap by a factor of two costs the same as running `lambda` times slower.
 pick is marked `over_cap` when it exceeds the level and the manifest records
 the cap, rate and rule, so a table says which rows exceeded the level rather
 than hiding it in a weight.
+
+Free below the level is not the same as preferred. Gate time comes from cost
+cells that fit to 2 to 6 percent, so rows scoring within 1 percent of the best
+are one speed as far as the model can tell, and among them the pick is the row
+with the least key material (`--key-tie-band`, in percent; 0 takes the best
+score outright). Without the band the under-cap rows spend keys on differences
+nobody can measure: over the 104 cells of the `conservative` table it cuts
+total key material by a quarter, 427 to 321 GiB, for a mean gate change of +0.3
+percent and none above 1 percent, and the STD128 pick goes from 904 to 260 MiB
+for +0.4 percent.
 
 The score is soft, over every row, rather than two-stage (the fastest row that
 fits, and the score only when nothing fits), because a two-stage rule never
@@ -430,12 +440,15 @@ Coverage gaps, which you can close:
   deployment wants cells measured there; the arm takes `THREADS=<n>` and, since
   it also takes `METHODS` and `NS`, you can measure only the cells you lack.
   Until then those candidates are refused rather than guessed at.
-- **Security for a curve or dimension nobody has priced.** A dimension outside
-  the cache is refused, not assumed safe. `dse_security price` and `boundary`
-  fill it, once per estimator revision.
+- **Security for a curve or modulus nobody has priced.** A pair the cache
+  cannot decide is refused, not assumed safe. `dse_security price` and
+  `boundary` fill it, once per estimator revision and security model.
 - **The noise model's calibrated region**, currently ring dimensions 512 to 2048
   and moduli of 21 to 54 bits. Outside it the model refuses. Widening it means
   designed noise cells (`dse_calibrate`), not a cost measurement.
+  `--extrapolate-n 4096` admits one doubling of the ring dimension for the
+  cells that have no good answer inside the region; such a candidate is marked
+  `n_extrapolated` and its measurement, not the model, decides it.
 
 Structural limits, which no measurement changes:
 

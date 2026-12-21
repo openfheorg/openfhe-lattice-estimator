@@ -75,13 +75,11 @@ LOGQ_MIN, LOGQ_MAX = 8, 60
 
 
 def active_model():
-    """The security model in force, read WITHOUT importing Sage.
-
-    Mirrors binfhe_params_helper.SECURITY_MODEL exactly. Duplicated deliberately:
-    the whole point of this module's read path is that it works in a plain Python
-    process, and that file imports the estimator at module scope.
+    """The security model in force, read WITHOUT importing Sage: paramstable is
+    plain Python, where binfhe_params_helper imports the estimator at module scope.
     """
-    return os.environ.get("ESTIMATOR_SECURITY_MODEL") or "standard"
+    import paramstable
+    return paramstable.active_security_model()
 
 
 def level_name(bits, quantum=False):
@@ -157,7 +155,7 @@ def save(cache, path=None):
         json.dump(cache, f, indent=1, sort_keys=True)
 
 
-def max_logq_certified(dim, level, secret_dist="ternary", model="standard",
+def max_logq_certified(dim, level, secret_dist="ternary", model=None,
                        quantum=False, cache=None, tolerance_bits=0):
     """Largest integer log2(q) certified at this dimension, or None if unpriced.
 
@@ -169,12 +167,42 @@ def max_logq_certified(dim, level, secret_dist="ternary", model="standard",
     """
     c = cache if cache is not None else load()
     entries = c.get("entries", {}).get(
-        _key(level, secret_dist, model, quantum, tolerance_bits), {})
+        _key(level, secret_dist, model or active_model(), quantum, tolerance_bits), {})
     v = entries.get(str(int(dim)))
     return None if v is None else int(v)
 
 
-def extra_dims(level, secret_dist="ternary", model="standard", quantum=False,
+def certified_bounds(dim, level, secret_dist="ternary", model=None,
+                     quantum=False, cache=None, tolerance_bits=0):
+    """(lo, hi) around the largest certified log2(q) at this dimension, either end
+    None where the cache cannot say. A priced dimension gives lo == hi; an
+    unpriced one is bracketed by the priced boundaries (`_bracket`)."""
+    c = cache if cache is not None else load()
+    k = _key(level, secret_dist, model or active_model(), quantum, tolerance_bits)
+    v = c.get("entries", {}).get(k, {}).get(str(int(dim)))
+    if v is not None:
+        return int(v), int(v)
+    return _bracket(int(dim), c.get("boundaries", {}).get(k, {}))
+
+
+def certified_exact(dim, level, secret_dist="ternary", model=None,
+                    quantum=False, cache=None, tolerance_bits=0):
+    """The largest certified log2(q) where the cache fixes it -- a priced entry, or
+    a dimension between two adjacent priced boundaries -- else None."""
+    lo, hi = certified_bounds(dim, level, secret_dist, model, quantum, cache, tolerance_bits)
+    return lo if lo is not None and lo == hi else None
+
+
+def _bracket(dim, bnd):
+    """`dim` certifies 2^L when it is at or above L's boundary n and does not when
+    it is below. Rests on security rising with n at fixed modulus, as `_bisect_n`
+    does."""
+    at = [int(L) for L, n in bnd.items() if int(n) <= dim]
+    below = [int(L) for L, n in bnd.items() if int(n) > dim]
+    return (max(at) if at else None), (min(below) - 1 if below else None)
+
+
+def extra_dims(level, secret_dist="ternary", model=None, quantum=False,
                tolerance_bits=0, cache=None, step=32):
     """Priced dimensions OFF the search's n grid for this curve: the shipped
     sets' n values and the security boundaries priced by `boundary`.
@@ -190,7 +218,7 @@ def extra_dims(level, secret_dist="ternary", model="standard", quantum=False,
     where it is paid once and read millions of times.
     """
     c = cache if cache is not None else load()
-    k = _key(level, secret_dist, model, quantum, tolerance_bits)
+    k = _key(level, secret_dist, model or active_model(), quantum, tolerance_bits)
     dims = {int(d) for d in c.get("entries", {}).get(k, {})}
     dims |= {int(n) for n in c.get("boundaries", {}).get(k, {}).values()}
     return sorted(d for d in dims if d % step)
@@ -209,9 +237,32 @@ def _bisect_n(secure, lo, hi):
     return hi
 
 
+def _straddle_n(secure, seed, n_min=32, n_max=4096):
+    """(lo, hi) with secure(lo) False and secure(hi) True, galloping from `seed`
+    in steps that double from 2 percent. None if no such pair lies in
+    [n_min, n_max]. Pure, so it can be tested without an estimator."""
+    seed = max(n_min, min(n_max, int(seed)))
+    step = max(2, seed // 50)
+    if secure(seed):
+        hi = seed
+        while hi > n_min:
+            lo = max(n_min, hi - step)
+            if not secure(lo):
+                return lo, hi
+            hi, step = lo, step * 2
+        return None
+    lo = seed
+    while lo < n_max:
+        hi = min(n_max, lo + step)
+        if secure(hi):
+            return lo, hi
+        lo, step = hi, step * 2
+    return None
+
+
 def boundary_dims(level, secret_dist="ternary", quantum=False, threads=4,
                   logq_values=range(12, 25), cache=None, path=None, verbose=True,
-                  tolerance_bits=None):
+                  tolerance_bits=None, direct=False):
     """For each log2(q_KS) in `logq_values`, find the smallest n the estimator
     admits and price that n fully into the cache. Requires Sage.
 
@@ -231,10 +282,10 @@ def boundary_dims(level, secret_dist="ternary", quantum=False, threads=4,
     c = cache if cache is not None else load(path)
     c.setdefault("entries", {}); c.setdefault("boundaries", {})
     k = _key(level, secret_dist, model, quantum, tolerance_bits)
-    ents = c["entries"].get(k, {})
+    ents = c["entries"].setdefault(k, {}) if direct else c["entries"].get(k, {})
     bnd = c["boundaries"].setdefault(k, {})
-    if not ents:
-        print("no priced dimensions for %s: run `price` first" % k, flush=True)
+    if not ents and not direct:
+        print("no priced dimensions for %s: run `price` first, or pass --direct" % k, flush=True)
         return c
 
     def secure_at(n, L):
@@ -251,9 +302,29 @@ def boundary_dims(level, secret_dist="ternary", quantum=False, threads=4,
     if verbose:
         print("boundary n per log2(q_KS) for %s (target %d bits)" % (k, target), flush=True)
         print("  %-7s %-6s %-6s %-6s %s" % ("logqKS", "n_lo", "n_hi", "n_b", "note"), flush=True)
+    from paramstable import max_logq as table_logq
     for L in logq_values:
         L = int(L)
         if str(L) in bnd:
+            continue
+        if direct:
+            # No priced grid to straddle from: where one estimate costs minutes,
+            # pricing a grid first is the expensive part. Seed from the table row.
+            seed = next((n for n in range(32, 4097) if table_logq(n, level, secret_dist, model) >= L), 4096)
+            pair = _straddle_n(lambda n: secure_at(n, L), seed)
+            if pair is None:
+                if verbose: print("  %-7d no n up to 4096 admits 2^%d" % (L, L), flush=True)
+                continue
+            n_b = _bisect_n(lambda n: secure_at(n, L), *pair)
+            bnd[str(L)] = n_b
+            if secure_at(n_b, L + 1):             # never seen; price it properly if it happens
+                price_dims([n_b], level, secret_dist, quantum, threads, cache=c, path=path,
+                           verbose=False, tolerance_bits=tolerance_bits)
+            else:
+                ents[str(n_b)] = L                # smallest n at 2^L and insecure at 2^(L+1)
+            save(c, path)
+            if verbose:
+                print("  %-7d %-6d %-6d %-6d direct, seeded at %d" % (L, pair[0], pair[1], n_b, seed), flush=True)
             continue
         above = sorted(int(d) for d, b in ents.items() if int(b) >= L)
         if not above:
@@ -425,19 +496,21 @@ def price_dims(dims, level, secret_dist="ternary", quantum=False, threads=4,
         if b is None:
             if verbose:
                 print("  %-7d %-11s %-11.2f %s"
-                      % (dim, "NONE", table_logq(dim, level, secret_dist),
+                      % (dim, "NONE", table_logq(dim, level, secret_dist, model),
                          "not certifiable even at 2^%d" % LOGQ_MIN), flush=True)
             continue
         ents[str(dim)] = b
         save(c, path)                             # incremental: a long run is resumable
         if verbose:
-            t = table_logq(dim, level, secret_dist)
+            t = table_logq(dim, level, secret_dist, model)
             print("  %-7d %-11d %-11.2f %+.2f" % (dim, b, t, b - t), flush=True)
     return c
 
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(prog='dse_security')
+    ap.add_argument('--cache', help='read and write this file instead of the repo cache; '
+                                    'one per process when several price at once, then `merge`')
     sub = ap.add_subparsers(dest='cmd', required=True)
 
     p1 = sub.add_parser('price', help='fill the cache with estimator boundaries (needs Sage)')
@@ -459,6 +532,11 @@ if __name__ == '__main__':
     pb.add_argument('--logqks', default='12:24', help='lo:hi inclusive, default 12:24 (the search grid)')
     pb.add_argument('--threads', type=int, default=4)
     pb.add_argument('--tolerance', type=int, default=DEFAULT_TOLERANCE_BITS)
+    pb.add_argument('--direct', action='store_true',
+                    help='bisect n from the table row instead of from a priced grid')
+
+    pm = sub.add_parser('merge', help='union private cache files into the cache (the repo one, or --cache)')
+    pm.add_argument('files', nargs='+')
 
     p2 = sub.add_parser('coverage', help='which dimensions are priced')
     p2.add_argument('--level')
@@ -469,10 +547,19 @@ if __name__ == '__main__':
     p3.add_argument('--quantum', action='store_true')
 
     a = ap.parse_args()
+    if a.cache:
+        CACHE_PATH = a.cache
+    if a.cmd == 'merge':
+        for f in a.files:
+            part = load(f)
+            save(part)                            # save() unions the file on disk into `part`
+            print("merged %s into %s: %d key(s)" % (f, CACHE_PATH, len(part.get("entries", {}))))
+        sys.exit(0)
+
     if a.cmd == 'boundary':
         lo, hi = (int(x) for x in a.logqks.split(':'))
         boundary_dims(a.level, a.dist, a.quantum, a.threads, range(lo, hi + 1),
-                      tolerance_bits=a.tolerance)
+                      tolerance_bits=a.tolerance, direct=a.direct)
         sys.exit(0)
 
     if a.cmd == 'coverage':
@@ -506,7 +593,7 @@ if __name__ == '__main__':
         print("  %-7s %-11s %-9s %-9s %s" % ("dim", "certified", "table", "admits", "delta"))
         deltas = []
         for d in sorted(int(x) for x in ents):
-            t = table_logq(d, a.level, a.dist)
+            t = table_logq(d, a.level, a.dist, model)
             adm = int(floor(t))
             b = ents[str(d)]
             deltas.append(b - adm)

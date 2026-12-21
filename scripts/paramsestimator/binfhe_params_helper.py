@@ -39,7 +39,7 @@ from dse_model import digits_for_base
 # starting point for the estimator: the largest modulus OpenFHE's own security
 # tables consider safe at this dimension (see paramstable.max_logq)
 def get_mod(dim, exp_sec_level, secret_dist = "ternary"):
-    return ceil(stdparams.max_logq(dim, exp_sec_level, secret_dist))
+    return ceil(stdparams.max_logq(dim, exp_sec_level, secret_dist, SECURITY_MODEL))
 
 # Which attacks to price, and at what reduction cost. This is a security
 # policy, not an implementation detail: the estimator's own defaults have
@@ -68,7 +68,7 @@ SECURITY_MODELS = {
     },
 }
 
-SECURITY_MODEL = os.environ.get("ESTIMATOR_SECURITY_MODEL") or "standard"
+SECURITY_MODEL = stdparams.active_security_model()
 if SECURITY_MODEL not in SECURITY_MODELS:
     raise ValueError("ESTIMATOR_SECURITY_MODEL must be one of %s, got %r"
                      % (sorted(SECURITY_MODELS), SECURITY_MODEL))
@@ -140,9 +140,10 @@ def optimize_params_security(expected_sec_level, dim, mod, secret_dist = "ternar
     each dimension -- exactly what this function's doubling-and-halving walk used
     to compute from scratch on every call, at ~1 s per estimator run and six or
     so runs per dimension. A repeat run of the selector at the same level now
-    spends no estimator time on dimensions it has seen, and every dimension its
-    binary search on n visits becomes a priced point the DSE search enumerates
-    (dse_security.extra_dims), so the two tools feed each other.
+    spends no estimator time on dimensions it has seen, and every dimension it
+    prices becomes a point the DSE search enumerates (dse_security.extra_dims),
+    so the two tools feed each other. A dimension between two adjacent priced
+    boundaries is answered from them without pricing (certified_exact).
 
     Only standard levels (128/192/256 bits) map onto a cache curve; anything else
     falls through to the original walk. Tolerance is 0 here, as it always was:
@@ -152,8 +153,8 @@ def optimize_params_security(expected_sec_level, dim, mod, secret_dist = "ternar
     level = sec.level_name(expected_sec_level, is_quantum)
     if level is not None:
         cache = sec.load()
-        b = sec.max_logq_certified(dim, level, secret_dist, SECURITY_MODEL, is_quantum,
-                                   cache=cache, tolerance_bits=0)
+        b = sec.certified_exact(dim, level, secret_dist, SECURITY_MODEL, is_quantum,
+                                cache=cache, tolerance_bits=0)
         if b is None:
             sec.price_dims([int(dim)], level, secret_dist, is_quantum, num_threads,
                            cache=cache, verbose=False, tolerance_bits=0)
@@ -615,8 +616,22 @@ def get_performance(text):
 
     return perf
 
-def get_decryption_failure(noise_stddev, ptmod, ctmod, comp):
-    x = (ctmod/(2*ptmod))/(sqrt(2*comp)*noise_stddev)
+def lmkcdey_input_var(bootstrapping_tech, n, secret_dist):
+    """Pooled variance LMKCDEY's round-to-odd adds at a gate's input; 0 for AP and GINX.
+
+    secret_dist as the binary takes it (0 Gaussian, 1 ternary) or as OpenFHE names it.
+    """
+    from dse_model import input_shift
+    gaussian = secret_dist in (0, "0", "error", "GAUSSIAN")
+    return input_shift("LMKCDEY" if int(bootstrapping_tech) == 3 else "GINX", int(n),
+                       "GAUSSIAN" if gaussian else "UNIFORM_TERNARY", pooled=True)["in_var"]
+
+def effective_noise(noise_stddev, comp, in_var):
+    """The output stddev with the same failure probability once in_var is counted."""
+    return sqrt(noise_stddev**2 + in_var/comp)
+
+def get_decryption_failure(noise_stddev, ptmod, ctmod, comp, in_var=0.0):
+    x = (ctmod/(2*ptmod))/sqrt(2*(comp*noise_stddev**2 + in_var))
     # erfc(x) underflows to 0 above x ~= 27, and reporting that as 0 read as 2^0 --
     # an astronomically SAFE parameter set scoring as the worst possible one.
     # erfcx(x) = exp(x^2)*erfc(x) does not underflow, so this stays exact:

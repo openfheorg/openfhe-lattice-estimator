@@ -171,7 +171,7 @@ table entry:  { 27, 2048, 483, 2048, 16384, 32, 512, 32, 10, GAUSSIAN, 3.19, {{5
   because this search evaluates one base at a time; the counts must sum to
   `latticeParam` or OpenFHE rejects the set.
 - OpenFHE allows several bases per set, and most rows of the current library
-  table carry two-base maps (they are this tool's re-selected output), but the
+  table carry two-base maps (they are this tool's output), but the
   four `LPF_*` sets of the pre-re-selection table are not worked examples of the
   split: three of the four move only 1.6 to 5.7 percent of their coefficients to
   the larger base and gain nothing measurable. Searching over the split is the
@@ -197,7 +197,11 @@ WINNER (fastest of 2 meeting 2^-40): d_g 2 at 97.5 ms/gate, 2^-90.4
 ```
 
 The winner is the fastest configuration whose measured failure probability
-beats the target. The `d_g 4` row shows why both halves matter: it is the
+beats the target. For LMKCDEY (`-t 3`) that probability counts the
+[input shift](noise-model.md#the-lmkcdey-input-shift) on top of the measured
+noise, pooled over keys as the noise is, which makes it the probability for a
+random key where a table label is the key worse than 9 in 10; the validator
+does the same for the named LMKCDEY sets. The `d_g 4` row shows why both halves matter: it is the
 fastest of the four and still loses, because 2^-12 misses a 2^-40 target.
 Digit counts that produced nothing are listed with the reason, so a set skipped
 by `-x` pruning is not confused with one where no parameters exist. The `-x`
@@ -256,23 +260,30 @@ sage -python scripts/paramsestimator/binfhe_params_validator.py -n 483 -N 1024 -
 
 The failure probabilities in the comments beside each `BINFHE_PARAMSET` mean
 two different things at the pinned release. On the 108 rows the search-based flow
-re-selected they are its own measured certifications: the per-key 0.9-quantile,
+selected they are its own measured certifications: the per-key 0.9-quantile,
 taken from the pessimistic end of its interval and rounded toward zero, which
-is what `dse.py table finish --emit-labels` prints. On the four rows it never
-touched (`TOY`, `TOY_MULTI_BASE`, `MEDIUM`, `SIGNED_MOD_TEST`), and on every
-row of an older release, they predate multi-key measurement: treat those as
-approximate, do not gate anything on reproducing them, and read a disagreement
-as an output of this work rather than a defect in it.
+is what `dse.py table finish --emit-labels` prints. `MEDIUM` is not searched
+but carries the same kind of label: 32 keys of 1250 gates through
+`run-plan.sh` and `dse.py decide` certify its 90th-percentile key at
+2^-38.9 ± 0.4, a label of 2^-38 (the average key is at 2^-41.2; measured
+2026-12-11). On the three rows never measured this way (`TOY`,
+`TOY_MULTI_BASE`, `SIGNED_MOD_TEST`), and on every row of an older release,
+the labels predate multi-key measurement: treat those as approximate, do not
+gate anything on reproducing them, and read a disagreement as an output of
+this work rather than a defect in it. `MEDIUM` shows the size of such a gap:
+through `v1.6.1` its comment reads 2^-40.
 
 ## Security in the selector
 
 `optimize_params_security` prices every candidate `(n, q_KS)` with the
-lattice-estimator, answering from `dse_security_cache.json` when it can and
-pricing into it when it cannot (a hit costs about 10 ms, a miss about 5 s), at
-tolerance 0, so a repeat run at the same level spends no estimator time on
-dimensions it has seen, and every dimension its bisection visits becomes a
-point the search-based flow enumerates. The security model,
-the standard-versus-conservative gap and the tolerance policy are in
+lattice-estimator at tolerance 0, answering from `dse_security_cache.json` when
+it can and pricing into it when it cannot. Under `conservative`, the default,
+the cache holds the certified boundaries of every level at `q_KS` 2^13 to 2^21,
+and a dimension between two of them is answered from them, so a run inside that
+range spends no estimator time. A hit costs about 10 ms. A miss, which is a
+`q_KS` outside that range, costs several minutes under `conservative` and about
+5 s under `standard`. The security model, the
+standard-versus-conservative gap and the tolerance policy are in
 [security.md](security.md). Every run prints the model in force next to its
 results.
 

@@ -33,7 +33,8 @@ def run(lvl, tol):
                            q_ks=p['qks'], base_ks=p['bks'], sigma=3.19, inputs=2,
                            method='GINX', key_dist='UNIFORM_TERNARY', word_size=word,
                            autokeys=10, gadget_shape_keys=tuple(sorted(p['gmap'])),
-                           split_count=0))
+                           # a two-base map: the count at the coarser base
+                           split_count=p['gmap'][max(p['gmap'])] if len(p['gmap']) == 2 else 0))
     print("%s shipped: gate %.0f us, keys %.0f MiB, log2Pf %.1f   (tol=%d, w%d)"
           % (lvl, ship['gate_us'], ship['key_bytes']/2**20, ship['log2pf'], tol, word))
     # The shipped set's own log2Pf carries the SAME model error the candidate's
@@ -46,7 +47,7 @@ def run(lvl, tol):
     grid = dict(e.DEFAULT_GRID, autokeys=(10, 40))
     # the priced security boundaries and shipped n values for this level, so the
     # frontier can land on the smallest secure n rather than the next grid step
-    extra = sec.extra_dims(lvl, 'ternary', 'standard', lvl.endswith('Q'), tol, cache=cache)
+    extra = sec.extra_dims(lvl, 'ternary', sec.active_model(), lvl.endswith('Q'), tol, cache=cache)
     if extra:
         grid['extra_n'] = tuple(extra)
     win = []
@@ -137,11 +138,20 @@ def _cli(argv=None):
             lvl, tol = spec.split(':', 1)
             run(lvl, int(tol))
         else:
-            run(spec, _min_tolerance(spec))
+            tol = _min_tolerance(spec)
+            if tol is None:
+                # the library's table at this pin was selected under `standard`
+                tol = 1
+                print("%s as shipped does not certify under `%s` within 3 bits, so candidates "
+                      "are held to a stricter bar than it (tolerance %d). Set "
+                      "ESTIMATOR_SECURITY_MODEL to the model it was selected under for a "
+                      "like-for-like comparison." % (spec, sec.active_model(), tol))
+            run(spec, tol)
 
 
 def _min_tolerance(level):
-    """Lowest tolerance at which the shipped set of this level certifies."""
+    """Lowest tolerance at which the shipped set of this level certifies under the
+    model in force, or None if it does not within 3 bits."""
     import dse_security as sec, dse_shipfit as sf
     P = sf.shipped_params(); cache = sec.load()
     p = P.get(level)
@@ -154,7 +164,7 @@ def _min_tolerance(level):
         if e.security_ok(cand, level, dist, source='estimator', cache=cache,
                          tolerance_bits=tol) is None:
             return tol
-    return 0
+    return None
 
 
 if __name__ == '__main__':
